@@ -144,6 +144,11 @@ export function parseSortOrderKey(key: string): SortKey[] {
   });
 }
 
+/** Applies the public `SortKey` default (`dir: 'asc'`), as `checkSort` does for search requests. */
+function withDefaultDir(sort: readonly SortKey[]): SortKey[] {
+  return sort.map((k) => ({ ...k, dir: k.dir ?? 'asc' }));
+}
+
 function validateSortKeys(schema: ResolvedSchema, sort: readonly SortKey[], label: string): void {
   for (const k of sort) {
     if (!schema.sortable.has(k.field)) {
@@ -376,7 +381,7 @@ export class SegmentBuilderV2 {
   ) {
     this.stampBase = o.stampBase ?? 0;
     this.compress = o.compress ?? deflateRaw;
-    this.primarySort = o.primarySort !== undefined ? [...o.primarySort] : defaultPrimarySort(schema);
+    this.primarySort = o.primarySort !== undefined ? withDefaultDir(o.primarySort) : defaultPrimarySort(schema);
     validateSortKeys(schema, this.primarySort, 'primarySort');
 
     const primaryKey = sortOrderKey(this.primarySort);
@@ -384,11 +389,12 @@ export class SegmentBuilderV2 {
     this.secondaryOrders = [];
     for (const ord of o.secondaryOrders ?? []) {
       if (ord.length === 0) continue;
-      validateSortKeys(schema, ord, 'secondaryOrders');
-      const k = sortOrderKey(ord);
+      const keys = withDefaultDir(ord);
+      validateSortKeys(schema, keys, 'secondaryOrders');
+      const k = sortOrderKey(keys);
       if (seenOrders.has(k)) continue;
       seenOrders.add(k);
-      this.secondaryOrders.push([...ord]);
+      this.secondaryOrders.push(keys);
     }
   }
 

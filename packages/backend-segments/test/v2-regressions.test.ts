@@ -78,3 +78,26 @@ describe('v2 exclusions of multi-block text terms', () => {
     );
   });
 });
+
+describe('v2 builder sort keys without dir', () => {
+  // Regression: `SortKey.dir` defaults to 'asc' everywhere else, but `primarySort` / `secondaryOrders` without `dir`
+  // threw `invalid sort dir undefined` on the first upsert.
+  it('defaults primarySort and secondaryOrders dir to asc', async () => {
+    const ix = new SegmentsV2Index({
+      store: memoryStoreV2(),
+      name: 'nodir',
+      schema: { id: 'id', fields: { t: {} }, sortable: ['n', 's'] } as SearchSchema,
+      primarySort: [{ field: 'n' }],
+      secondaryOrders: [[{ field: 's' }]],
+    });
+    await ix.upsert([
+      { id: 'a', t: 'x', n: 3, s: 'b' },
+      { id: 'b', t: 'x', n: 1, s: 'c' },
+      { id: 'c', t: 'x', n: 2, s: 'a' },
+    ]);
+    const byN = await ix.search({ sort: [{ field: 'n' }] });
+    expect(byN.hits.map((h) => h.id)).toEqual(['b', 'c', 'a']);
+    const byS = await ix.search({ sort: [{ field: 's', dir: 'asc' }] });
+    expect(byS.hits.map((h) => h.id)).toEqual(['c', 'a', 'b']);
+  });
+});

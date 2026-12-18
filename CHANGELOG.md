@@ -12,6 +12,8 @@ All packages share one version.
   values that match a numeric bound (zone maps pruned them).
 - `@edge-search/segments` v2: `-word` and `-"phrase"` exclusions of text terms with more than 128 postings now exclude
   the right documents (their postings were decoded with the keyword layout).
+- `@edge-search/segments` v2: `primarySort` / `secondaryOrders` keys without `dir` default to `'asc'` instead of
+  throwing on the first write.
 
 ## [0.4.0] - 2026-12-06
 
