@@ -111,7 +111,8 @@ export function decodeBlobPointer(encoded: string): BlobPointer | null {
   if (hashIdx <= 0) return null;
   const packKey = encoded.slice(0, hashIdx);
   const parts = encoded.slice(hashIdx + 1).split(':');
-  if (parts.length !== 3) return null;
+  // Plain decimal integers only (`Number()` would also accept '', '0x20', '1e1', ' 32').
+  if (parts.length !== 3 || !parts.every((x) => /^\d+$/.test(x))) return null;
   const blockOff = Number(parts[0]);
   const blockLen = Number(parts[1]);
   const itemIdx = Number(parts[2]);
