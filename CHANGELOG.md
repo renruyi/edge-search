@@ -26,8 +26,8 @@ All packages share one version.
   `--max-segment-docs` for `merge`.
 - **segments**: `fsStore` writers and `fileSpill` runs report file errors (EISDIR, ENOSPC, …) from `write` / `close`
   instead of crashing the process with an unhandled stream `error` event.
-- `mergeSorted` (core) returned one element for a `limit` of 0 (or less); it now returns an empty list.
-- Sharded collapsed searches returned an empty `partial` response when every shard failed; they now throw `backend_error`
+- **core**: `mergeSorted` returned one element for a `limit` of 0 (or less); it now returns an empty list.
+- **sharded**: collapsed searches returned an empty `partial` response when every shard failed; they now throw `backend_error`
   like non-collapsed searches.
 
 ## [0.4.0] - 2026-12-06
