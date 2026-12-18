@@ -1216,7 +1216,10 @@ export async function executeSearchV2<D extends Doc>(
   const makeBp128View = (seg: ParsedSegmentV2, e: DictEntryV2, weight: number, isText: boolean): Bp128TermView => {
     const postSec = seg.sections.get(SEC_POST)!;
     const absOff = postSec.offset + e.off;
-    const nf = isText ? seg.meta.textFields.length : 0;
+    // The on-disk layout (per-field tfn lanes + skip entry size) follows the term kind, not whether the caller scores
+    // it: exclusion / phrase-exclusion views of text terms must still decode the text layout (with zero weight).
+    const textLayout = e.kind === TermKind.Bp128Text;
+    const nf = textLayout ? seg.meta.textFields.length : 0;
     const lay = SkipTableView.layout(e.df, nf);
 
     // Cache contiguous posting buffer inside bounded `SharedPageCacheV2` for terms <= 512 KiB
@@ -1258,7 +1261,7 @@ export async function executeSearchV2<D extends Doc>(
       termMul,
       schema.weights,
       seg.meta.weights,
-      isText,
+      textLayout,
       l0,
       l1,
       tryRead,

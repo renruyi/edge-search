@@ -29,6 +29,18 @@ All packages share one version.
 - **core**: `mergeSorted` returned one element for a `limit` of 0 (or less); it now returns an empty list.
 - **sharded**: collapsed searches returned an empty `partial` response when every shard failed; they now throw `backend_error`
   like non-collapsed searches.
+- **segments** v2: range filters on sortable fields holding both numbers and strings no longer drop string
+  values that match a numeric bound (zone maps pruned them).
+- **segments** v2: `-word` and `-"phrase"` exclusions of text terms with more than 128 postings now exclude
+  the right documents (their postings were decoded with the keyword layout).
+- **segments** v2: `primarySort` / `secondaryOrders` keys without `dir` default to `'asc'` instead of
+  throwing on the first write.
+- **segments** v2: `BlobPackReader.get()` returns the last value of a key added twice to one pack, matching
+  the pointers returned by `BlobPackWriter.commit()` (it returned the first).
+- **segments** v2: `decodeBlobPointer()` rejects non-decimal parts (`''`, `0x20`, `1e1`) instead of
+  coercing them with `Number()`.
+- **segments** v2 rollups: `whereEq: { value: '' }` on a packed facet that also holds a literal `""` now
+  matches missing values too (it matched only the literal `""`).
 
 ## [0.4.0] - 2026-12-06
 
