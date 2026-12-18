@@ -20,6 +20,8 @@ All packages share one version.
 - **segments**: `es-segments` rejects non-numeric or out-of-range numeric flags (they became `NaN`), requires `--metas`
   for `attach`, and checks `build --metas <file>` before building instead of after; `--help` lists `--rewrite` and
   `--max-segment-docs` for `merge`.
+- **segments**: `fsStore` writers and `fileSpill` runs report file errors (EISDIR, ENOSPC, …) from `write` / `close`
+  instead of crashing the process with an unhandled stream `error` event.
 
 ## [0.4.0] - 2026-12-06
 
