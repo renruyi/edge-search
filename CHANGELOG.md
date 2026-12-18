@@ -6,6 +6,11 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Fixed
+
+- `@edge-search/segments` v2: range filters on sortable fields holding both numbers and strings no longer drop string
+  values that match a numeric bound (zone maps pruned them).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
