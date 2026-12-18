@@ -18,6 +18,8 @@ All packages share one version.
   the pointers returned by `BlobPackWriter.commit()` (it returned the first).
 - `@edge-search/segments` v2: `decodeBlobPointer()` rejects non-decimal parts (`''`, `0x20`, `1e1`) instead of
   coercing them with `Number()`.
+- `@edge-search/segments` v2 rollups: `whereEq: { value: '' }` on a packed facet that also holds a literal `""` now
+  matches missing values too (it matched only the literal `""`).
 
 ## [0.4.0] - 2026-12-06
 
