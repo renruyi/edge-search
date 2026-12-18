@@ -17,6 +17,9 @@ All packages share one version.
   the truncated bytes, like page reads already did.
 - **segments**: `mergeSegments(ix, [])` throws `invalid_request`; it used to commit an empty segment with an infinite
   stamp base in front of the oldest segment.
+- **segments**: `es-segments` rejects non-numeric or out-of-range numeric flags (they became `NaN`), requires `--metas`
+  for `attach`, and checks `build --metas <file>` before building instead of after; `--help` lists `--rewrite` and
+  `--max-segment-docs` for `merge`.
 
 ## [0.4.0] - 2026-12-06
 
