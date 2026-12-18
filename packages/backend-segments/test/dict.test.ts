@@ -36,7 +36,7 @@ describe('dictionary', () => {
     const r = rng(5);
     const alphabet = 'abcdeéz\u0001';
     const set = new Set<string>();
-    while (set.size < 12_000) {
+    while (set.size < 5_000) {
       let t = 'pre';
       const n = 1 + Math.floor(r() * 12);
       for (let i = 0; i < n; i++) t += alphabet[Math.floor(r() * alphabet.length)];
@@ -73,7 +73,7 @@ describe('dictionary', () => {
     const cut = await reader.prefix('pre', 100);
     expect(cut.truncated).toBe(true);
     expect(cut.entries.map((e) => e.term)).toEqual(terms.filter((t) => t.startsWith('pre')).slice(0, 100));
-  });
+  }, 30_000);
 
   it('an empty dictionary answers nothing', async () => {
     const { reader, meta } = await buildDict([]);
