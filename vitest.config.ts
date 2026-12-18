@@ -20,5 +20,12 @@ export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts', 'bench/test/**/*.test.ts'],
     exclude: ['**/node_modules/**', 'packages/worker/test/**'],
+    coverage: {
+      provider: 'v8',
+      // The worker package is tested in Miniflare (`pnpm test:workers`), outside this run.
+      include: ['packages/*/src/**', 'packages/backend-segments/node/**'],
+      exclude: ['packages/worker/**'],
+      reporter: ['text-summary', 'html', 'json-summary'],
+    },
   },
 });
