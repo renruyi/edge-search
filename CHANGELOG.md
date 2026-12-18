@@ -6,6 +6,13 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Fixed
+
+- `@edge-search/worker`: a malformed percent-encoded document id, a JSON body that is not an object (`null`, a number,
+  an array), a non-string `prefix` / `keys` in `/ingest` and a non-numeric `limit` / `page` / `k` in the query string now
+  answer 400 instead of 500. `checkConfig` rejects non-object index entries, fractional shard counts, invalid or
+  duplicate hybrid space names, a negative `cacheTtl` and a non-array `corsOrigins`.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
