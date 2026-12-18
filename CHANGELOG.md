@@ -13,6 +13,8 @@ All packages share one version.
   retrying for ~30 s; a non-numeric `small` limit no longer bypasses the size check; `httpStore` reports 413 as
   `too_large` and no longer sleeps after its last retry.
 - **segments**: `countingStore` counts string writes in UTF-8 bytes (was UTF-16 code units).
+- **segments**: `PageReader.readExact` (stored document blocks) rejects a short read from the store instead of caching
+  the truncated bytes, like page reads already did.
 
 ## [0.4.0] - 2026-12-06
 

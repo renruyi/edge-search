@@ -189,6 +189,9 @@ export class PageReader {
       }
     }
     const b = await this.store.read(key, start, end - start);
+    // Like page reads: never cache (or decode) a truncated range as if it were the real bytes.
+    if (b.length !== end - start)
+      throw new SearchError('backend_error', `short read of ${key}: ${b.length} of ${end - start} bytes`);
     this.stats.gets++;
     this.stats.bytes += b.length;
     this.hold(k, b);
