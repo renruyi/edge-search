@@ -316,6 +316,41 @@ export function runContract(name: string, make: Factory, caps: Capabilities = {}
       expect(await ids(b, { q: 'synthesia' })).toEqual(['heygen']);
     });
 
+    it('handles repeated ids, empty writes and removed documents consistently', async () => {
+      const b = await make(schema, products);
+      expect((await b.upsert([])).count).toBe(0);
+      expect((await b.remove([])).count).toBe(0);
+      expect(await b.count()).toBe(6);
+      // the same id twice in one batch: the last one wins and the document exists once
+      await b.upsert([
+        { ...products[1]!, name: 'Alphaone' },
+        { ...products[1]!, name: 'Betatwo' },
+      ]);
+      expect(await b.count()).toBe(6);
+      expect((await b.get(['heygen'])).map((d) => d.name)).toEqual(['Betatwo']);
+      expect(await ids(b, { q: 'alphaone' })).toEqual([]);
+      expect(await ids(b, { q: 'betatwo' })).toEqual(['heygen']);
+      // a removed document leaves no trace in search, facets, totals or get
+      await b.remove(['heygen', 'heygen']);
+      expect(await b.get(['heygen'])).toEqual([]);
+      const r = await b.search({ q: 'betatwo', facets: ['category'] });
+      expect(r.hits).toEqual([]);
+      expect(await b.count()).toBe(5);
+      const all = await b.search({ facets: ['category'], limit: 1000 });
+      expect(all.hits.map((h) => h.id)).not.toContain('heygen');
+      if (all.totalExact) expect(all.total).toBe(5);
+      if (all.facetsExact) expect(Object.values(all.facets.category ?? {}).reduce((a, c) => a + c, 0)).toBe(5);
+      // and it can come back
+      await b.upsert([products[1]!]);
+      expect(await ids(b, { q: 'heygen' })).toEqual(['heygen']);
+    });
+
+    it('rejects a document without an id and keeps the index unchanged', async () => {
+      const b = await make(schema, products);
+      await expect(b.upsert([{ ...products[0]!, id: '' }])).rejects.toThrow();
+      expect(await b.count()).toBe(6);
+    });
+
     it('boosts recency with a bounded decay, and only reorders text queries', async () => {
       const b = await make(schema, products);
       const recency = { field: 'updated', origin: 300, scale: 10, decay: 0.1, weight: 1 };
