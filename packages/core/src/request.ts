@@ -26,10 +26,10 @@ export function paging(req: SearchRequest): Paging {
   return { limit, page, offset: (page - 1) * limit };
 }
 
-/** Validates `sort` keys against the schema. */
 /** Sort key for distance from the request's `near` point. */
 export const DISTANCE = '_distance';
 
+/** Validates `sort` keys against the schema (`_distance` needs a `near` filter). */
 export function checkSort(schema: ResolvedSchema, sort: readonly SortKey[] | undefined, near?: unknown): SortKey[] {
   const out: SortKey[] = [];
   for (const k of sort ?? []) {
