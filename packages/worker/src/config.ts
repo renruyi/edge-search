@@ -179,6 +179,7 @@ export interface SearchWorkerEnv {
   [binding: string]: unknown;
 }
 
+const SPACE = /^[a-z][a-z0-9_]{0,31}$/;
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,40}$/;
 
 /** Validates a config; throws with a precise message. */
@@ -186,12 +187,20 @@ export function checkConfig(c: SearchWorkerConfig): SearchWorkerConfig {
   if (!c || typeof c !== 'object' || !c.indexes) throw new Error('config needs "indexes"');
   if (c.maxBodyBytes !== undefined && !(Number.isSafeInteger(c.maxBodyBytes) && c.maxBodyBytes > 0))
     throw new Error('maxBodyBytes must be a positive integer');
+  if (
+    c.corsOrigins !== undefined &&
+    !(Array.isArray(c.corsOrigins) && c.corsOrigins.every((o) => typeof o === 'string'))
+  )
+    throw new Error('corsOrigins must be an array of strings');
   for (const [name, ix] of Object.entries(c.indexes)) {
     if (!NAME.test(name)) throw new Error(`index name ${JSON.stringify(name)} must match ${String(NAME)}`);
+    if (!ix || typeof ix !== 'object') throw new Error(`index ${name}: expected an object`);
     if (!ix.schema) throw new Error(`index ${name}: missing schema`);
+    if (ix.cacheTtl !== undefined && !(Number.isFinite(ix.cacheTtl) && ix.cacheTtl >= 0))
+      throw new Error(`index ${name}: cacheTtl must be a non-negative number`);
     if (ix.backend === 'd1' && (!Array.isArray(ix.d1) || !ix.d1.length))
       throw new Error(`index ${name}: d1 needs binding names`);
-    if (ix.backend === 'durable-object' && (!ix.binding || !(ix.shards >= 1)))
+    if (ix.backend === 'durable-object' && (!ix.binding || !(Number.isInteger(ix.shards) && ix.shards >= 1)))
       throw new Error(`index ${name}: durable-object needs binding and shards ≥ 1`);
     if (ix.backend === 'memory' && (!ix.bucket || typeof ix.source !== 'string'))
       throw new Error(`index ${name}: memory needs bucket and source`);
@@ -214,9 +223,15 @@ export function checkConfig(c: SearchWorkerConfig): SearchWorkerConfig {
     if (ix.hybrid) {
       if (!Array.isArray(ix.hybrid.spaces) || !ix.hybrid.spaces.length)
         throw new Error(`index ${name}: hybrid needs at least one space`);
-      for (const s of ix.hybrid.spaces)
+      const seen = new Set<string>();
+      for (const s of ix.hybrid.spaces) {
         if (!s.name || !s.vectorize || (!s.ai && !s.vectorField))
           throw new Error(`index ${name}: hybrid space needs name, vectorize and ai or vectorField`);
+        if (!SPACE.test(s.name) || s.name === 'keyword')
+          throw new Error(`index ${name}: invalid hybrid space name ${JSON.stringify(s.name)}`);
+        if (seen.has(s.name)) throw new Error(`index ${name}: duplicate hybrid space ${s.name}`);
+        seen.add(s.name);
+      }
     }
   }
   return c;

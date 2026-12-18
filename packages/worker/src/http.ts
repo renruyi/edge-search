@@ -158,7 +158,13 @@ async function route(
   const doc = /^\/documents\/(.+)$/.exec(rest);
   if (doc && req.method === 'GET' && doc[1] !== 'delete') {
     await need('read', name);
-    const [d] = await (await open()).index.get([decodeURIComponent(doc[1]!)]);
+    let id: string;
+    try {
+      id = decodeURIComponent(doc[1]!);
+    } catch {
+      throw new HttpError(400, 'invalid_request', 'document id is not valid percent-encoding');
+    }
+    const [d] = await (await open()).index.get([id]);
     if (!d) throw new HttpError(404, 'not_found', 'no such document');
     return json(d);
   }
@@ -199,6 +205,10 @@ async function route(
   }
   if (rest === '/ingest' && req.method === 'POST') {
     const o = await body<{ prefix?: string; keys?: string[] }>(req, maxBody(config));
+    if (o.prefix !== undefined && typeof o.prefix !== 'string')
+      throw new HttpError(400, 'invalid_request', 'prefix must be a string');
+    if (o.keys !== undefined && !(Array.isArray(o.keys) && o.keys.every((k) => typeof k === 'string')))
+      throw new HttpError(400, 'invalid_request', 'keys must be an array of strings');
     const bucket = bucketOf(env, config);
     const keys = await listObjects(bucket, o);
     if (!keys.length) throw new HttpError(400, 'invalid_request', 'no .ndjson / .ndjson.gz objects found');
@@ -331,11 +341,15 @@ function limitedBody(req: Request, max: number): ReadableStream<Uint8Array> | nu
 async function body<T>(req: Request, max: number): Promise<T> {
   const s = limitedBody(req, max);
   const bytes = s ? await readBounded(s, max, tooLarge) : new Uint8Array();
+  let v: unknown;
   try {
-    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+    v = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw new HttpError(400, 'invalid_json', 'request body must be JSON');
   }
+  if (!v || typeof v !== 'object' || Array.isArray(v))
+    throw new HttpError(400, 'invalid_request', 'request body must be a JSON object');
+  return v as T;
 }
 
 /**
@@ -364,7 +378,12 @@ async function documents(req: Request, max: number): Promise<Doc[]> {
 /** `?q=…&limit=20&page=2&sort=salary:desc,posted&facets=state,company&filters={"state":"CA"}&fuzzy=0` */
 export function searchFromQuery(p: URLSearchParams): HybridSearchRequest {
   const r: HybridSearchRequest = {};
-  const num = (k: string) => (p.has(k) ? Number(p.get(k)) : undefined);
+  const num = (k: string) => {
+    if (!p.has(k)) return undefined;
+    const n = Number(p.get(k));
+    if (Number.isNaN(n)) throw new HttpError(400, 'invalid_request', `${k} must be a number`);
+    return n;
+  };
   const bool = (k: string) => (p.has(k) ? !['0', 'false', 'no'].includes(p.get(k)!.toLowerCase()) : undefined);
   const list = (k: string) =>
     p.get(k)
