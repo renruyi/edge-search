@@ -6,6 +6,13 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Fixed
+
+- **segments**: the HTTP store protocol (`handleStoreRequest` / `httpStore`) answers a missing object on a ranged read
+  with 404 and malformed keys, numbers or JSON bodies with 400 instead of 502, so the client fails at once instead of
+  retrying for ~30 s; a non-numeric `small` limit no longer bypasses the size check; `httpStore` reports 413 as
+  `too_large` and no longer sleeps after its last retry.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

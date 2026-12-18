@@ -9,6 +9,9 @@
  * PUT  {base}/mpu/<key>?id=&part=n      → {partNumber, etag}   POST {base}/mpu/<key>?id=&done   body: parts JSON
  * ```
  *
+ * Errors: 400 malformed request or key not allowed, 404 missing object, 412 conditional put lost, 413 object larger
+ * than `small`, 502 storage failure (the only status the client retries besides network errors).
+ *
  * @module
  */
 import { SearchError } from '@edge-search/core';
@@ -42,9 +45,30 @@ export async function handleStoreRequest(
   const url = new URL(req.url);
   const store = r2Store(bucket);
   const keyOf = (p: string) => {
-    const k = decodeURIComponent(p);
+    let k: string;
+    try {
+      k = decodeURIComponent(p);
+    } catch {
+      throw new SearchError('invalid_request', 'malformed key encoding');
+    }
     if (!allow(k) || k.includes('..')) throw new SearchError('invalid_request', `key ${k} not allowed`);
     return k;
+  };
+  /** A non-negative integer query parameter (`dflt` when absent). */
+  const intParam = (name: string, dflt?: number): number => {
+    const raw = url.searchParams.get(name);
+    const v = raw === null || raw === '' ? dflt : Number(raw);
+    if (v === undefined || !Number.isSafeInteger(v) || v < 0)
+      throw new SearchError('invalid_request', `${name} must be a non-negative integer`);
+    return v;
+  };
+  /** A JSON request body; malformed JSON is the client's error. */
+  const jsonBody = async <T>(): Promise<T> => {
+    try {
+      return (await req.json()) as T;
+    } catch {
+      throw new SearchError('invalid_request', 'malformed JSON body');
+    }
   };
   try {
     if (path.startsWith('/o/')) {
@@ -52,13 +76,17 @@ export async function handleStoreRequest(
       if (req.method === 'GET') {
         const small = url.searchParams.get('small');
         if (small !== null) {
-          const o = await store.getSmall(key, Number(small));
+          const o = await store.getSmall(key, intParam('small'));
           if (!o) return new Response('not found', { status: 404 });
           return new Response(o.bytes as BodyInit, { headers: { etag: o.etag } });
         }
-        const offset = Number(url.searchParams.get('offset') ?? 0);
-        const length = Number(url.searchParams.get('length') ?? 0);
-        return new Response((await store.read(key, offset, length)) as BodyInit);
+        const offset = intParam('offset', 0);
+        const length = intParam('length', 0);
+        if (length === 0) return new Response(new Uint8Array(0) as BodyInit);
+        // A missing object is a 404 (not retried by the client), not a store failure.
+        const obj = await bucket.get(key, { range: { offset, length } });
+        if (!obj) return new Response('not found', { status: 404 });
+        return new Response(new Uint8Array(await obj.arrayBuffer()) as BodyInit);
       }
       if (req.method === 'PUT') {
         const body = new Uint8Array(await req.arrayBuffer());
@@ -79,7 +107,10 @@ export async function handleStoreRequest(
       return Response.json(out);
     }
     if (path === '/delete' && req.method === 'POST') {
-      const keys = ((await req.json()) as string[]).map((k) => keyOf(encodeURIComponent(k)));
+      const list = await jsonBody<unknown>();
+      if (!Array.isArray(list) || !list.every((k) => typeof k === 'string'))
+        throw new SearchError('invalid_request', 'body must be a JSON array of keys');
+      const keys = list.map((k) => keyOf(encodeURIComponent(k)));
       await store.delete(keys);
       return Response.json({ deleted: keys.length });
     }
@@ -93,11 +124,14 @@ export async function handleStoreRequest(
       if (!id) return null;
       const mpu = bucket.resumeMultipartUpload(key, id);
       if (req.method === 'PUT') {
-        const n = Number(url.searchParams.get('part'));
+        const n = intParam('part');
+        if (n < 1 || n > 10_000) throw new SearchError('invalid_request', 'part must be 1…10000');
         return Response.json(await mpu.uploadPart(n, new Uint8Array(await req.arrayBuffer())));
       }
       if (req.method === 'POST' && url.searchParams.has('done')) {
-        await mpu.complete((await req.json()) as Array<{ partNumber: number; etag: string }>);
+        const parts = await jsonBody<unknown>();
+        if (!Array.isArray(parts)) throw new SearchError('invalid_request', 'body must be a JSON array of parts');
+        await mpu.complete(parts as Array<{ partNumber: number; etag: string }>);
         return Response.json({ ok: true });
       }
       if (req.method === 'DELETE') {
