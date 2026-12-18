@@ -71,7 +71,10 @@ describe('inflateRawSync fuzz', () => {
       if (op === 0) {
         input = bad.subarray(0, Math.floor(r() * bad.length)); // truncation
       } else if (op === 1) {
-        for (let k = 0; k < 1 + Math.floor(r() * 4); k++) bad[Math.floor(r() * bad.length)] ^= 1 << Math.floor(r() * 8);
+        for (let k = 0; k < 1 + Math.floor(r() * 4); k++) {
+          const at = Math.floor(r() * bad.length);
+          bad[at] = bad[at]! ^ (1 << Math.floor(r() * 8));
+        }
         input = bad; // bit flips
       } else {
         for (let k = 0; k < 8; k++) bad[Math.floor(r() * bad.length)] = Math.floor(r() * 256);
