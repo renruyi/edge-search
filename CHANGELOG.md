@@ -12,6 +12,7 @@ All packages share one version.
   with 404 and malformed keys, numbers or JSON bodies with 400 instead of 502, so the client fails at once instead of
   retrying for ~30 s; a non-numeric `small` limit no longer bypasses the size check; `httpStore` reports 413 as
   `too_large` and no longer sleeps after its last retry.
+- **segments**: `countingStore` counts string writes in UTF-8 bytes (was UTF-16 code units).
 
 ## [0.4.0] - 2026-12-06
 
