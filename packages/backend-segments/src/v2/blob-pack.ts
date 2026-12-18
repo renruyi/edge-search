@@ -471,8 +471,11 @@ export class BlobPackReader {
     const slots = findMatchingSlots(dir, blobKey);
     if (slots.length === 0) return null;
 
-    // Usually exactly 1 slot; if a 64-bit hash collision occurs, inspect candidate slots & verify exact key
-    for (const slot of slots) {
+    // Usually exactly 1 slot; if a 64-bit hash collision occurs, inspect candidate slots & verify exact key.
+    // Slots are ascending, so walk them from the end: a key added twice resolves to its LAST value, like the
+    // `pointers` map returned by `BlobPackWriter.commit()`.
+    for (let si = slots.length - 1; si >= 0; si--) {
+      const slot = slots[si]!;
       const b = Math.floor(slot / dir.blockSize);
       const itemIdx = slot - b * dir.blockSize;
       const bOff = dir.blockOffsets[b]!;

@@ -14,6 +14,8 @@ All packages share one version.
   the right documents (their postings were decoded with the keyword layout).
 - `@edge-search/segments` v2: `primarySort` / `secondaryOrders` keys without `dir` default to `'asc'` instead of
   throwing on the first write.
+- `@edge-search/segments` v2: `BlobPackReader.get()` returns the last value of a key added twice to one pack, matching
+  the pointers returned by `BlobPackWriter.commit()` (it returned the first).
 
 ## [0.4.0] - 2026-12-06
 
