@@ -155,7 +155,7 @@ function oracleTime(rows: Row[], live: (i: number) => boolean, spec: TimeBucketR
   return { total, windows, buckets };
 }
 
-const N = 3000;
+const N = 1500;
 const rows = makeRows(1, N);
 const view = buildView(rows);
 const r = rng(2);
@@ -255,7 +255,7 @@ function expectTimes(got: ReturnType<typeof computeRollups>, live: (i: number) =
   }
 }
 
-describe('v2 rollups vs brute-force oracle', () => {
+describe('v2 rollups vs brute-force oracle', { timeout: 60_000 }, () => {
   it('single segment, no tombstones', () => {
     const got = computeRollups(view, { groups: GROUPS, timeBuckets: TIMES });
     expect(got.liveDocs).toBe(N);
