@@ -9,6 +9,8 @@ All packages share one version.
 ### Fixed
 
 - `mergeSorted` (core) returned one element for a `limit` of 0 (or less); it now returns an empty list.
+- Sharded collapsed searches returned an empty `partial` response when every shard failed; they now throw `backend_error`
+  like non-collapsed searches.
 
 ## [0.4.0] - 2026-12-06
 

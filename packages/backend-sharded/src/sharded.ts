@@ -405,6 +405,11 @@ export class ShardedIndex<D extends Doc = Doc> implements SearchIndex<D> {
       }),
     );
     const partial = statuses.some((x) => !x.ok);
+    if (statuses.every((x) => !x.ok))
+      throw new SearchError(
+        'backend_error',
+        `every shard failed: ${statuses.map((x) => `shard ${x.shard}: ${x.error}`).join('; ')}`,
+      );
     let ok = results.map((r, i) => (r ? ([i, r] as const) : null)).filter((x) => !!x) as Array<
       readonly [number, SearchResponse<D>]
     >;
