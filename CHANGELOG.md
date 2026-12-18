@@ -6,6 +6,10 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Fixed
+
+- `mergeSorted` (core) returned one element for a `limit` of 0 (or less); it now returns an empty list.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
