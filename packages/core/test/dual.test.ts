@@ -22,15 +22,18 @@ function fake(name: string, o: { failWrites?: boolean; failSearch?: boolean; ext
       calls.push('upsert');
       if (o.failWrites) throw new Error(`${name} down`);
       let n = 0;
-      for (const x of d) (docs.set(String(x.id), x), n++);
-      return { upserted: n, removed: 0, rowsWritten: n, rowsRead: 1 };
+      for (const x of d) {
+        docs.set(String(x.id), x);
+        n++;
+      }
+      return { count: n, rowsWritten: n, rowsRead: 1 };
     },
     async remove(ids: Iterable<string>) {
       calls.push('remove');
       if (o.failWrites) throw new Error(`${name} down`);
       let n = 0;
       for (const id of ids) n += docs.delete(id) ? 1 : 0;
-      return { upserted: 0, removed: n, rowsWritten: n, rowsRead: 1 };
+      return { count: n, rowsWritten: n, rowsRead: 1 };
     },
     async get(ids: readonly string[]) {
       return ids.flatMap((i) => (docs.has(i) ? [docs.get(i)!] : []));
@@ -102,7 +105,7 @@ describe('DualWriteIndex', () => {
     expect(a.docs.size).toBe(2);
     expect(b.docs.size).toBe(2);
     const rm = await d.remove(['x', 'nope']);
-    expect(rm.removed).toBe(1);
+    expect(rm.count).toBe(1);
     expect(a.docs.size).toBe(1);
     expect(b.docs.size).toBe(1);
     expect(d.name).toBe('new');
@@ -151,8 +154,8 @@ describe('DualWriteIndex', () => {
       mode: 'dual',
       onSecondaryError: (e, op) => seen.push([(e as Error).message, op]),
     });
-    expect((await d.upsert([{ id: 'x' }])).upserted).toBe(1);
-    expect((await d.remove(['x'])).removed).toBe(1);
+    expect((await d.upsert([{ id: 'x' }])).count).toBe(1);
+    expect((await d.remove(['x'])).count).toBe(1);
     expect(seen).toEqual([
       ['new down', 'upsert'],
       ['new down', 'remove'],
