@@ -26,6 +26,8 @@ export default defineConfig({
       include: ['packages/*/src/**', 'packages/backend-segments/node/**'],
       exclude: ['packages/worker/**'],
       reporter: ['text-summary', 'html', 'json-summary'],
+      // Floors just under the measured totals, so coverage can only go up.
+      thresholds: { lines: 94, branches: 85, functions: 92, statements: 93 },
     },
   },
 });
