@@ -14,7 +14,7 @@ export interface HttpStoreOptions {
   token?: string;
   /** Multipart part size (default 32 MiB; Worker request bodies are limited to 100 MB on most plans). */
   partSize?: number;
-  /** Retries per request on network errors / 5xx (default 5). */
+  /** Retries per request on network errors / 5xx, with exponential backoff from 0.5 s (default 5). */
   retries?: number;
 }
 
@@ -30,13 +30,19 @@ function join(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+/**
+ * A {@link SegmentStore} that talks to a Worker mounting `handleStoreRequest`. 4xx responses fail at once (413 as
+ * `too_large`, 404 on `getSmall` as null); network errors and 5xx are retried.
+ */
 export function httpStore(o: HttpStoreOptions): SegmentStore {
   const base = o.url.replace(/\/$/, '');
   const partSize = o.partSize ?? 32 << 20;
   const enc = (k: string) => k.split('/').map(encodeURIComponent).join('/');
   const call = async (path: string, init: RequestInit = {}, okStatus: number[] = []): Promise<Response> => {
     let last: unknown;
-    for (let a = 0; a <= (o.retries ?? 5); a++) {
+    const retries = o.retries ?? 5;
+    for (let a = 0; a <= retries; a++) {
+      if (a > 0) await new Promise((r) => setTimeout(r, 500 * 2 ** (a - 1)));
       try {
         const r = await fetch(base + path, {
           ...init,
@@ -44,13 +50,15 @@ export function httpStore(o: HttpStoreOptions): SegmentStore {
         });
         if (r.ok || okStatus.includes(r.status)) return r;
         if (r.status < 500)
-          throw new SearchError('backend_error', `${init.method ?? 'GET'} ${path}: ${r.status} ${await r.text()}`);
+          throw new SearchError(
+            r.status === 413 ? 'too_large' : 'backend_error',
+            `${init.method ?? 'GET'} ${path}: ${r.status} ${await r.text()}`,
+          );
         last = new Error(`${r.status} ${await r.text()}`);
       } catch (e) {
         if (e instanceof SearchError) throw e;
         last = e;
       }
-      await new Promise((r) => setTimeout(r, 500 * 2 ** a));
     }
     throw new SearchError('backend_error', `${path}: ${String(last)}`);
   };

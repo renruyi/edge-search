@@ -8,7 +8,7 @@
  *                       [--no-attach --metas out.json]
  *   es-segments attach  --schema … --name … --target … --metas a.json [b.json …] [--dedupe]
  *   es-segments compact --schema … --name … --target … [--format v1|v2] [--all] [--merge-factor 4] [--max-docs N]
- *   es-segments merge   --schema … --name … --target … --all [--max-segment-docs 16000000]
+ *   es-segments merge   --schema … --name … --target … [--max-segment-docs 16000000] [--rewrite]
  *   es-segments gc      --schema … --name … --target … [--format v1|v2] [--keep 3] [--grace-ms 3600000]
  *   es-segments info    --schema … --name … --target … [--format v1|v2]
  *
@@ -154,6 +154,14 @@ export async function main(argv: string[]): Promise<void> {
     if (!v) throw new Error(`--${k} is required`);
     return v;
   };
+  /** A numeric flag: an integer ≥ `min` (any finite number when `min` is null). Garbage fails instead of becoming NaN. */
+  const num = (k: string, d: string, min: number | null = 1): number => {
+    const raw = one(k, d)!;
+    const v = Number(raw);
+    if (raw.trim() === '' || !Number.isFinite(v) || (min !== null && (!Number.isSafeInteger(v) || v < min)))
+      throw new Error(`--${k}: expected ${min === null ? 'a number' : `an integer ≥ ${min}`}, got ${raw}`);
+    return v;
+  };
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     console.log(
       [
@@ -165,7 +173,9 @@ export async function main(argv: string[]): Promise<void> {
         '  --primary-sort <field:dir,...>  v2 primary sort order (or "none" for stamp DESC)',
         '  --secondary-order <f:dir,...>   v2 precomputed secondary sort order (repeatable)',
         '  --inline-docs [true|false]      v2 force inline/standalone .docs',
-        '  --all                           merge/compact all segments into one base segment',
+        '  --all                           v2 compact: merge all segments into one base segment',
+        '  --max-segment-docs <N>          merge: largest merged segment (v1 merges every adjacent group up to N)',
+        '  --rewrite                       merge: also rewrite single-segment groups (drops deleted documents)',
         '  --grace-ms <ms>                 minimum object age before gc deletion',
       ].join('\n'),
     );
@@ -197,7 +207,7 @@ export async function main(argv: string[]): Promise<void> {
       const secondaryOrders: SortKey[][] | undefined =
         secFlags.length > 0 ? secFlags.map((s) => parseSortOrderKey(s)) : undefined;
       const inlineDocs = parseBoolFlag(flags, 'inline-docs');
-      const segmentDocs = one('segment-docs') ? Number(one('segment-docs')) : undefined;
+      const segmentDocs = one('segment-docs') ? num('segment-docs', '') : undefined;
 
       const m = await buildSegmentsV2(ndjson(need('input')), {
         schema,
@@ -225,8 +235,8 @@ export async function main(argv: string[]): Promise<void> {
         inlineDocs: parseBoolFlag(flags, 'inline-docs'),
         compress: (d) => deflateRawSync(d),
         policy: {
-          mergeFactor: Number(one('merge-factor', '4')),
-          maxSegmentDocs: Number(one('max-segment-docs', '16000000')),
+          mergeFactor: num('merge-factor', '4'),
+          maxSegmentDocs: num('max-segment-docs', '16000000'),
         },
       });
       log(
@@ -247,7 +257,7 @@ export async function main(argv: string[]): Promise<void> {
         prefix,
         name,
         fingerprint: resolved.fingerprint,
-        minAgeMs: Number(one('grace-ms', '0')),
+        minAgeMs: num('grace-ms', '0', null),
       });
       log(JSON.stringify(res));
       return;
@@ -290,17 +300,18 @@ export async function main(argv: string[]): Promise<void> {
   const ix = new SegmentsIndex({ store, name, schema, prefix, manifestTtlMs: 0, compress: (d) => deflateRawSync(d) });
 
   if (cmd === 'build') {
+    const metasFile = flags.has('metas') ? need('metas') : undefined; // fail before a long build, not after
     const metas = await buildSegments(ndjson(need('input')), {
       schema,
       store,
       prefix,
-      segmentDocs: Number(one('segment-docs', '5000000')),
+      segmentDocs: num('segment-docs', '5000000'),
       spillDir: one('spill-dir'),
-      stampBase: Number(one('stamp-base', '0')),
+      stampBase: num('stamp-base', '0', 0),
       onProgress: (d, s) => log(`${d} documents, segment ${s}`),
     });
     log(`built ${metas.length} segments, ${metas.reduce((a, m) => a + m.docs, 0)} documents`);
-    if (flags.has('metas')) await writeFile(need('metas'), JSON.stringify(metas));
+    if (metasFile) await writeFile(metasFile, JSON.stringify(metas));
     if (!flags.has('no-attach')) {
       const m = await ix.attach(metas, { dedupe: flags.has('dedupe') });
       log(`attached: generation ${m.generation}, ${m.docs} documents in ${m.segments.length} segments`);
@@ -308,8 +319,9 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   if (cmd === 'attach') {
+    need('metas');
     const metas: SegmentMeta[] = [];
-    for (const f of flags.get('metas') ?? []) metas.push(...(JSON.parse(await readFile(f, 'utf8')) as SegmentMeta[]));
+    for (const f of flags.get('metas')!) metas.push(...(JSON.parse(await readFile(f, 'utf8')) as SegmentMeta[]));
     metas.sort((a, b) => a.stampMin - b.stampMin);
     const m = await ix.attach(metas, { dedupe: flags.has('dedupe') });
     log(`attached: generation ${m.generation}, ${m.docs} documents in ${m.segments.length} segments`);
@@ -317,15 +329,15 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (cmd === 'compact') {
     const r = await ix.compact({
-      mergeFactor: Number(one('merge-factor', '10')),
-      maxDocs: Number(one('max-docs', String(Number.MAX_SAFE_INTEGER))),
+      mergeFactor: num('merge-factor', '10'),
+      maxDocs: num('max-docs', String(Number.MAX_SAFE_INTEGER)),
     });
     log(JSON.stringify(r));
     return;
   }
   if (cmd === 'merge') {
     // Merge everything into as few adjacent groups of ≤ max-segment-docs as possible.
-    const cap = Number(one('max-segment-docs', '16000000'));
+    const cap = num('max-segment-docs', '16000000');
     const m = await ix.manifest(true);
     const oldest = [...m.segments].reverse();
     const groups: string[][] = [];
@@ -350,7 +362,7 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   if (cmd === 'gc') {
-    log(JSON.stringify(await ix.gc({ keep: Number(one('keep', '3')), graceMs: Number(one('grace-ms', '3600000')) })));
+    log(JSON.stringify(await ix.gc({ keep: num('keep', '3', 0), graceMs: num('grace-ms', '3600000', null) })));
     return;
   }
   if (cmd === 'info') {

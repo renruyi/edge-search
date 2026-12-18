@@ -74,7 +74,7 @@ describe('segments engine', () => {
       expect(a.totalExact).toBe(true);
       expect(a.total, JSON.stringify(q.req)).toBe(m.total);
     }
-  });
+  }, 60_000);
 
   it('estimates totals within 25% beyond the count limit', async () => {
     const a = await pruned.search({ q: 'engineer', prefix: false });

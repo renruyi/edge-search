@@ -8,10 +8,24 @@ All packages share one version.
 
 ### Fixed
 
-- `@edge-search/worker`: a malformed percent-encoded document id, a JSON body that is not an object (`null`, a number,
+- **worker**: a malformed percent-encoded document id, a JSON body that is not an object (`null`, a number,
   an array), a non-string `prefix` / `keys` in `/ingest` and a non-numeric `limit` / `page` / `k` in the query string now
   answer 400 instead of 500. `checkConfig` rejects non-object index entries, fractional shard counts, invalid or
   duplicate hybrid space names, a negative `cacheTtl` and a non-array `corsOrigins`.
+- **segments**: the HTTP store protocol (`handleStoreRequest` / `httpStore`) answers a missing object on a ranged read
+  with 404 and malformed keys, numbers or JSON bodies with 400 instead of 502, so the client fails at once instead of
+  retrying for ~30 s; a non-numeric `small` limit no longer bypasses the size check; `httpStore` reports 413 as
+  `too_large` and no longer sleeps after its last retry.
+- **segments**: `countingStore` counts string writes in UTF-8 bytes (was UTF-16 code units).
+- **segments**: `PageReader.readExact` (stored document blocks) rejects a short read from the store instead of caching
+  the truncated bytes, like page reads already did.
+- **segments**: `mergeSegments(ix, [])` throws `invalid_request`; it used to commit an empty segment with an infinite
+  stamp base in front of the oldest segment.
+- **segments**: `es-segments` rejects non-numeric or out-of-range numeric flags (they became `NaN`), requires `--metas`
+  for `attach`, and checks `build --metas <file>` before building instead of after; `--help` lists `--rewrite` and
+  `--max-segment-docs` for `merge`.
+- **segments**: `fsStore` writers and `fileSpill` runs report file errors (EISDIR, ENOSPC, …) from `write` / `close`
+  instead of crashing the process with an unhandled stream `error` event.
 
 ## [0.4.0] - 2026-12-06
 
