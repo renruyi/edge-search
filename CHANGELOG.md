@@ -15,6 +15,8 @@ All packages share one version.
 - **segments**: `countingStore` counts string writes in UTF-8 bytes (was UTF-16 code units).
 - **segments**: `PageReader.readExact` (stored document blocks) rejects a short read from the store instead of caching
   the truncated bytes, like page reads already did.
+- **segments**: `mergeSegments(ix, [])` throws `invalid_request`; it used to commit an empty segment with an infinite
+  stamp base in front of the oldest segment.
 
 ## [0.4.0] - 2026-12-06
 
