@@ -10,6 +10,8 @@ All packages share one version.
 
 - `@edge-search/segments` v2: range filters on sortable fields holding both numbers and strings no longer drop string
   values that match a numeric bound (zone maps pruned them).
+- `@edge-search/segments` v2: `-word` and `-"phrase"` exclusions of text terms with more than 128 postings now exclude
+  the right documents (their postings were decoded with the keyword layout).
 
 ## [0.4.0] - 2026-12-06
 
