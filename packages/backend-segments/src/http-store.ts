@@ -4,13 +4,18 @@
  *
  * ```
  * GET  {base}/o/<key>?offset=&length=   ranged read            GET {base}/o/<key>?small=<max>   whole small object
- * PUT  {base}/o/<key>[?if=<etag>|none]  put (412 on conflict)  GET {base}/list?prefix=          JSON listing
- * POST {base}/delete  ["key", …]                               POST {base}/mpu/<key>            → {uploadId}
- * PUT  {base}/mpu/<key>?id=&part=n      → {partNumber, etag}   POST {base}/mpu/<key>?id=&done   body: parts JSON
+ * PUT  {base}/o/<key>[?if=<etag>|none]  put (412 on conflict)  HEAD {base}/o/<key>              size in x-object-size
+ * GET  {base}/list?prefix=             JSON listing           POST {base}/delete  ["key", …]
+ * POST {base}/mpu/<key>  → {uploadId}  PUT {base}/mpu/<key>?id=&part=n → {partNumber, etag}
+ * POST {base}/mpu/<key>?id=&done  body: parts JSON             DELETE {base}/mpu/<key>?id=      abort
  * ```
  *
+ * `HEAD /o/<key>` (404 when missing) lets a client check that a multipart upload landed when the response to its
+ * `done` request was lost; older handlers answer 404 to it.
+ *
  * Errors: 400 malformed request or key not allowed, 404 missing object, 412 conditional put lost, 413 object larger
- * than `small`, 502 storage failure (the only status the client retries besides network errors).
+ * than `small`, 502 storage failure (the only status the client retries besides network errors; it never retries
+ * `POST /mpu/<key>`, since a lost response would leave an upload it cannot abort).
  *
  * @module
  */
@@ -87,6 +92,11 @@ export async function handleStoreRequest(
         const obj = await bucket.get(key, { range: { offset, length } });
         if (!obj) return new Response('not found', { status: 404 });
         return new Response(new Uint8Array(await obj.arrayBuffer()) as BodyInit);
+      }
+      if (req.method === 'HEAD') {
+        const h = await bucket.head(key);
+        if (!h) return new Response(null, { status: 404 });
+        return new Response(null, { headers: { etag: h.etag, 'x-object-size': String(h.size) } });
       }
       if (req.method === 'PUT') {
         const body = new Uint8Array(await req.arrayBuffer());

@@ -113,8 +113,12 @@ interface Served {
   uploads: Map<string, unknown>;
   requests: Array<{ method: string; url: string; auth: string | null }>;
   /** Responses to send instead of the handler's, consumed first. */
-  faults: Array<'network' | number>;
+  faults: Array<Fault>;
+  /** Per-request fault (checked when `faults` is empty): `lost` runs the handler, then drops its response. */
+  faultOn?: (method: string, url: URL) => Fault | undefined;
 }
+
+type Fault = 'network' | 'lost' | number;
 
 /** Routes global fetch to `handleStoreRequest` mounted at {@link BASE}. */
 function serve(allow?: (key: string) => boolean): Served {
@@ -122,11 +126,16 @@ function serve(allow?: (key: string) => boolean): Served {
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const req = new Request(input, init);
     s.requests.push({ method: req.method, url: req.url, auth: req.headers.get('authorization') });
-    const fault = s.faults.shift();
+    const fault = s.faults.shift() ?? s.faultOn?.(req.method, new URL(req.url));
     if (fault === 'network') throw new TypeError('fetch failed');
-    if (fault !== undefined) return new Response('injected', { status: fault });
+    if (typeof fault === 'number') return new Response('injected', { status: fault });
     const path = new URL(req.url).pathname.slice(new URL(BASE).pathname.length);
-    return (await handleStoreRequest(req, path, s.bucket, allow)) ?? new Response('no route', { status: 404 });
+    const r = (await handleStoreRequest(req, path, s.bucket, allow)) ?? new Response('no route', { status: 404 });
+    if (fault === 'lost') {
+      await r.arrayBuffer(); // the server finished; the client never hears back
+      throw new TypeError('fetch failed');
+    }
+    return r;
   });
   return s;
 }
@@ -135,6 +144,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+/** Requests of one kind: `create`, `part`, `done`, `abort`, `head` (multipart + HEAD) or `list`. */
+const kind = (method: string, url: URL): string => {
+  const p = url.pathname;
+  if (p.endsWith('/list')) return 'list';
+  if (method === 'HEAD') return 'head';
+  if (!p.includes('/mpu/')) return 'other';
+  if (method === 'DELETE') return 'abort';
+  if (method === 'PUT') return 'part';
+  return url.searchParams.has('done') ? 'done' : 'create';
+};
+const kinds = (s: Served) => s.requests.map((r) => kind(r.method, new URL(r.url)));
 
 const bytes = (n: number, seed = 1) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed) & 255);
 
@@ -265,6 +286,96 @@ describe('httpStore ↔ handleStoreRequest', () => {
     expect(s.requests).toHaveLength(0);
   });
 
+  /** Writes 250 bytes in 100-byte parts (an upload of 3 parts) and closes; the result settles after all backoffs. */
+  const upload = async (st: ReturnType<typeof httpStore>, key: string) => {
+    const w = await st.writer(key);
+    const run = (async () => {
+      await w.write(bytes(250));
+      return w.close();
+    })();
+    run.catch(() => undefined);
+    await vi.runAllTimersAsync();
+    return { w, run };
+  };
+
+  it('a complete whose response was lost succeeds once the object is there', async () => {
+    vi.useFakeTimers();
+    const s = serve();
+    const st = httpStore({ url: BASE, partSize: 100, retries: 3 });
+    let lost = false;
+    s.faultOn = (m, u) => (kind(m, u) === 'done' && !lost ? ((lost = true), 'lost') : undefined);
+    const { run } = await upload(st, 'ix/seg/4/post');
+    expect(await run).toBe(250);
+    expect(s.objects.get('ix/seg/4/post')!.bytes).toEqual(bytes(250));
+    expect(kinds(s).filter((k) => k === 'done')).toHaveLength(1); // HEAD settled it before a second complete
+    expect(kinds(s)).toContain('head');
+    expect(s.uploads.size).toBe(0);
+  });
+
+  it('a retried complete that fails because the first one landed counts as done', async () => {
+    vi.useFakeTimers();
+    const s = serve();
+    const st = httpStore({ url: BASE, partSize: 100, retries: 3 });
+    let lost = false;
+    // HEAD fails once (the check right after the lost response), so the complete really is sent again.
+    let heads = 0;
+    s.faultOn = (m, u) => {
+      const k = kind(m, u);
+      if (k === 'done' && !lost) return ((lost = true), 'lost');
+      if (k === 'head' && heads++ === 0) return 'network';
+      return undefined;
+    };
+    const { run } = await upload(st, 'ix/seg/5/post');
+    expect(await run).toBe(250);
+    expect(kinds(s).filter((k) => k === 'done')).toHaveLength(2); // second one: 502 "no upload"
+    expect(s.objects.get('ix/seg/5/post')!.bytes).toEqual(bytes(250));
+  });
+
+  it('a complete that keeps failing surfaces the error and aborts the upload', async () => {
+    vi.useFakeTimers();
+    const s = serve();
+    const st = httpStore({ url: BASE, partSize: 100, retries: 2 });
+    s.faultOn = (m, u) => (kind(m, u) === 'done' ? 502 : undefined);
+    const { w, run } = await upload(st, 'ix/seg/6/post');
+    await expect(run).rejects.toThrow(/502/);
+    expect(kinds(s).filter((k) => k === 'done')).toHaveLength(3);
+    expect(kinds(s)).toContain('abort');
+    expect(s.uploads.size).toBe(0); // no orphan multipart upload left in the bucket
+    expect(s.objects.has('ix/seg/6/post')).toBe(false);
+    await expect(w.close()).rejects.toThrow(/502/); // the writer stays failed
+  });
+
+  it('a failed part upload aborts the multipart upload', async () => {
+    vi.useFakeTimers();
+    const s = serve();
+    const st = httpStore({ url: BASE, partSize: 100, retries: 1 });
+    s.faultOn = (m, u) => (kind(m, u) === 'part' && u.searchParams.get('part') === '2' ? 503 : undefined);
+    const { w, run } = await upload(st, 'ix/seg/7/post');
+    await expect(run).rejects.toThrow(/503/);
+    expect(s.uploads.size).toBe(0);
+    s.faultOn = undefined;
+    await expect(w.write(bytes(10))).rejects.toThrow(/503/); // no half-written object from later calls
+    await expect(w.close()).rejects.toThrow(/503/);
+    expect(s.objects.has('ix/seg/7/post')).toBe(false);
+  });
+
+  it('never retries a multipart create (a lost response would orphan an upload)', async () => {
+    vi.useFakeTimers();
+    const s = serve();
+    const st = httpStore({ url: BASE, partSize: 100, retries: 3 });
+    s.faultOn = (m, u) => (kind(m, u) === 'create' ? 'lost' : undefined);
+    const { run } = await upload(st, 'ix/seg/8/post');
+    await expect(run).rejects.toThrow(/fetch failed/);
+    expect(kinds(s).filter((k) => k === 'create')).toHaveLength(1);
+    expect(s.uploads.size).toBe(1); // the one upload the lost create made (no id to abort) — not one per retry
+
+    s.requests.length = 0;
+    s.faultOn = (m, u) => (kind(m, u) === 'create' ? 502 : undefined);
+    const again = await upload(st, 'ix/seg/9/post');
+    await expect(again.run).rejects.toThrow(/502/);
+    expect(kinds(s)).toEqual(['create']);
+  });
+
   it('a whole index built and queried through the protocol', async () => {
     serve();
     const store = httpStore({ url: BASE, retries: 0 });
@@ -336,6 +447,14 @@ describe('handleStoreRequest input checks', () => {
     expect((await call('DELETE', '/o/ix/a')).r).toBeNull();
     expect((await call('GET', '/delete')).r).toBeNull();
     expect((await call('PUT', '/mpu/ix/a', 'x')).r).toBeNull(); // part upload without an upload id
+  });
+
+  it('HEAD reports an object size, 404 when missing', async () => {
+    const { r } = await call('HEAD', '/o/ix/a');
+    expect(r!.status).toBe(200);
+    expect(r!.headers.get('x-object-size')).toBe('20');
+    expect(r!.headers.get('etag')).toBe('e0');
+    expect(await status('HEAD', '/o/ix/missing')).toBe(404);
   });
 
   it('maps storage failures to 502 with the error code', async () => {

@@ -135,7 +135,10 @@ the R2 benchmark the largest query held [see benchmarks](benchmarks.md#segments-
 - **Offline builds** (`es-segments build`, `buildSegments`): stream NDJSON into segments of `--segment-docs`
   (default 5M), spilling postings to sorted runs on disk (SPIMI), then `attach` commits them (stamps shifted after the
   index's newest; `--dedupe` tombstones older copies). The build can write to a directory or through a Worker that
-  mounts `handleStoreRequest` (multipart uploads via the R2 binding — no S3 credentials).
+  mounts `handleStoreRequest` (multipart uploads via the R2 binding — no S3 credentials). The protocol is listed in
+  the header of `src/http-store.ts`. The client never retries
+  a multipart create (a lost response would leave an upload it cannot abort), aborts the upload when a part or the
+  complete fails, and treats a retried complete as done when `HEAD /o/<key>` shows the object at the expected size.
 - **Merge policy** (`compact()`): tiered and adjacent-only. Tier = ⌊log_f(live / 1,000)⌋ (f = 10); f adjacent
   segments of one tier merge; a segment with > 30% deleted is rewritten alone. In a Worker (cron) only merges up to
   `maxMergeDocs` live documents (default 200,000) run; larger ones are reported as `deferred` for the CLI
