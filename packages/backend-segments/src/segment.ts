@@ -9,7 +9,7 @@ import { hash53, type Doc } from '@edge-search/core';
 import { fromUtf8, readF64, readU32, ByteReader } from './bytes.js';
 import { inflateRaw } from './deflate.js';
 import { DictReader, type DictEntry } from './dict.js';
-import { BLOCK, segKey, STORED_BLOCK, SUPER, ZONE, type SegmentMeta } from './format.js';
+import { BLOCK, isTextTerm, segKey, STORED_BLOCK, SUPER, ZONE, type SegmentMeta } from './format.js';
 import type { PageReader } from './pages.js';
 import { BITMAP, decodeBlock, entrySize, readEntry, TFN_STEP, type DecodedBlock, type SkipEntry } from './postings.js';
 import { MULTI } from './builder.js';
@@ -49,7 +49,8 @@ export class SegmentReader {
    * field. `sameWeights`: the query's field weights equal the build-time weights (tighter block bounds).
    */
   cursor(e: DictEntry, mul: number, weights: readonly number[], text: boolean): TermCursor {
-    if (!text && e.maxImpact === BITMAP) return new BitmapCursor(this, e, 0, weights, false);
+    // Only keyword terms can be bitmaps; a text term's maxImpact may legitimately be 0xffff.
+    if (!isTextTerm(e.term) && e.maxImpact === BITMAP) return new BitmapCursor(this, e, 0, weights, false);
     return new TermCursor(this, e, text ? mul : 0, weights, text);
   }
 
@@ -414,7 +415,9 @@ export class TermCursor {
   ) {
     this.df = e.df;
     this.nBlocks = Math.ceil(e.df / BLOCK);
-    this.nf = text ? weights.length : 0;
+    // The on-disk layout (per-field tfn lanes, skip entry size) follows the term kind, not whether the caller scores
+    // it: exclusion / phrase-exclusion cursors over text terms (text = false) must still read the text layout.
+    this.nf = isTextTerm(e.term) ? seg.meta.weights.length : 0;
     this.es = entrySize(this.nf);
     const bw = seg.meta.weights;
     this.sameWeights = bw.length === weights.length && bw.every((w, k) => w === weights[k]);

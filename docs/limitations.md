@@ -112,6 +112,9 @@ Known limits and trade-offs, by backend. Most are deliberate — each one keeps 
   terms, each read in every segment.
 - **A cold broad query can issue thousands of R2 reads** (e.g. many completions × many segments): raise the Worker's
   `limits.subrequests` (default 10,000 per invocation on Workers Paid) or keep segments few and large.
+- **Schema changes need a rebuild** when they touch the text fields (added, removed, renamed or reordered), the id,
+  filterable / sortable / geo fields or analyzer options: opening the index then fails with `schema_mismatch`;
+  rebuild under a new prefix. Field weights can change without one.
 - **Max 2^31 documents per segment**; page × limit ≤ 10,000 (use cursors beyond).
 
 ## worker
