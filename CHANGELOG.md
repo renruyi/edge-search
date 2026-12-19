@@ -27,8 +27,7 @@ All packages share one version.
   with 404 and malformed keys, numbers or JSON bodies with 400 instead of 502, so the client fails at once instead of
   retrying for ~30 s; a non-numeric `small` limit no longer bypasses the size check; `httpStore` reports 413 as
   `too_large` and no longer sleeps after its last retry.
-- **segments**: `httpStore` no longer retries a multipart create (each lost response left an orphan upload in R2),
-  aborts the multipart upload itself when a part upload or the complete fails (callers such as the v1 builder never
+- **segments**: `httpStore` aborts the multipart upload itself when a part upload or the complete fails (callers such as the v1 builder never
   called `abort()`), and a complete whose response was lost no longer fails the build: before each retry and after
   the last failure the client checks the object with the new `HEAD /o/<key>` route and accepts it at the expected size.
 - **segments**: the HTTP store's `GET /list` collected the whole listing in memory and answered it in one response. It

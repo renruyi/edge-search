@@ -165,9 +165,10 @@ export function httpStore(o: HttpStoreOptions): SegmentStore {
       // R2 needs every part but the last to have the same size: parts are cut at exactly partSize.
       const flush = async (n?: number) => {
         const data = take(n);
-        // Never retried: a create whose response is lost leaves an upload we have no id for.
+        // Retried like any request: a create whose response was lost leaves an upload we have no id for, but R2
+        // aborts incomplete multipart uploads by itself (after 7 days by default), which beats failing the build.
         id ??= (
-          (await (await call(`/mpu/${enc(key)}`, { method: 'POST' }, [], { retries: 0 })).json()) as {
+          (await (await call(`/mpu/${enc(key)}`, { method: 'POST' })).json()) as {
             uploadId: string;
           }
         ).uploadId;

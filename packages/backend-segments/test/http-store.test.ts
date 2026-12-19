@@ -359,21 +359,19 @@ describe('httpStore ↔ handleStoreRequest', () => {
     expect(s.objects.has('ix/seg/7/post')).toBe(false);
   });
 
-  it('never retries a multipart create (a lost response would orphan an upload)', async () => {
+  it('retries a multipart create whose response was lost or failed, then uploads normally', async () => {
     vi.useFakeTimers();
     const s = serve();
     const st = httpStore({ url: BASE, partSize: 100, retries: 3 });
-    s.faultOn = (m, u) => (kind(m, u) === 'create' ? 'lost' : undefined);
+    let failures = 2;
+    s.faultOn = (m, u) => (kind(m, u) === 'create' && failures-- > 0 ? (failures === 1 ? 'lost' : 502) : undefined);
     const { run } = await upload(st, 'ix/seg/8/post');
-    await expect(run).rejects.toThrow(/fetch failed/);
-    expect(kinds(s).filter((k) => k === 'create')).toHaveLength(1);
-    expect(s.uploads.size).toBe(1); // the one upload the lost create made (no id to abort) — not one per retry
-
-    s.requests.length = 0;
-    s.faultOn = (m, u) => (kind(m, u) === 'create' ? 502 : undefined);
-    const again = await upload(st, 'ix/seg/9/post');
-    await expect(again.run).rejects.toThrow(/502/);
-    expect(kinds(s)).toEqual(['create']);
+    await vi.runAllTimersAsync();
+    await run;
+    expect(kinds(s).filter((k) => k === 'create')).toHaveLength(3);
+    expect(s.objects.has('ix/seg/8/post')).toBe(true);
+    // the lost create left one upload behind (no id to abort); R2 expires incomplete uploads on its own
+    expect(s.uploads.size).toBeLessThanOrEqual(1);
   });
 
   it('pages listings through cursors', async () => {
