@@ -8,6 +8,10 @@ All packages share one version.
 
 ### Fixed
 
+- **worker** (security): API keys limited to some indexes could `/ingest` any object in the shared R2 bucket (another
+  index's sources, snapshots or staging — then search it) and `/export` over any prefix. They are now confined to the
+  index's `stagingPrefix` (new option, default `staging/<index>/`) and `exports/<index>/`; keys for every index are
+  unchanged. docs/worker.md listed the write routes as admin-only; corrected.
 - **worker**: a malformed percent-encoded document id, a JSON body that is not an object (`null`, a number,
   an array), a non-string `prefix` / `keys` in `/ingest` and a non-numeric `limit` / `page` / `k` in the query string now
   answer 400 instead of 500. `checkConfig` rejects non-object index entries, fractional shard counts, invalid or

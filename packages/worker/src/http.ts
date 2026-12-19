@@ -9,7 +9,7 @@
  *   POST /v1/indexes/:name/documents     [docs] | NDJSON   upsert                         (admin key)
  *   POST /v1/indexes/:name/documents/delete {ids: […]}     remove                         (admin key)
  *   GET  /v1/indexes/:name/stats                                                          (admin key)
- *   POST /v1/indexes/:name/ingest        {prefix} | {keys}  bulk load from R2 NDJSON      (admin key)
+ *   POST /v1/indexes/:name/ingest        {prefix} | {keys}  bulk load from R2 NDJSON      (write key)
  *   POST /v1/indexes/:name/export        {prefix?}          backup to R2 NDJSON.gz        (admin key)
  *   POST /v1/indexes/:name/maintenance   {terms?, facets?}  refresh typo vocab / facets   (admin key)
  *   POST /v1/indexes/:name/snapshot                         rebuild a memory snapshot     (admin key)
@@ -39,7 +39,7 @@ import {
   type SortKey,
 } from '@edge-search/core';
 import type { HybridSearchRequest } from '@edge-search/hybrid';
-import type { SearchWorkerConfig, SearchWorkerEnv } from './config.js';
+import type { IndexConfig, SearchWorkerConfig, SearchWorkerEnv } from './config.js';
 import { enqueue, exportIndex, ingestObject, listObjects, type QueueLike } from './ingest.js';
 import { currentKey, forget, openConfigured } from './open.js';
 import { backfillChunk, writeVectorStream, type BackfillOptions } from './vectors.js';
@@ -209,6 +209,9 @@ async function route(
       throw new HttpError(400, 'invalid_request', 'prefix must be a string');
     if (o.keys !== undefined && !(Array.isArray(o.keys) && o.keys.every((k) => typeof k === 'string')))
       throw new HttpError(400, 'invalid_request', 'keys must be an array of strings');
+    const scope = bucketScope(who, name, ixConfig);
+    if (scope && !(o.keys?.length ? o.keys : [o.prefix ?? '']).every((k) => inScope(k, scope)))
+      throw new HttpError(403, 'forbidden', `this key may only ingest objects under ${scope.join(' or ')}`);
     const bucket = bucketOf(env, config);
     const keys = await listObjects(bucket, o);
     if (!keys.length) throw new HttpError(400, 'invalid_request', 'no .ndjson / .ndjson.gz objects found');
@@ -226,6 +229,10 @@ async function route(
   }
   if (rest === '/export' && req.method === 'POST') {
     const o = await body<{ prefix?: string }>(req, maxBody(config)).catch(() => ({}) as { prefix?: string });
+    if (o.prefix !== undefined && typeof o.prefix !== 'string')
+      throw new HttpError(400, 'invalid_request', 'prefix must be a string');
+    if (o.prefix !== undefined && bucketScope(who, name, ixConfig) && !o.prefix.startsWith(exportsOf(name)))
+      throw new HttpError(403, 'forbidden', `this key may only export under ${exportsOf(name)}`);
     return json(await exportIndex(bucketOf(env, config), await open(), o));
   }
   if (rest.startsWith('/vectors')) {
@@ -287,6 +294,21 @@ async function route(
   }
   throw new HttpError(404, 'not_found', 'no such route');
 }
+
+const exportsOf = (name: string) => `exports/${name}/`;
+
+/**
+ * The bucket areas a key limited to some indexes may read for `/ingest` on index `name`: its staging prefix and its
+ * exports. The bucket is shared by every index (snapshots, segments, staging), so without this a key for one index
+ * could load — and then search — another index's objects, or overwrite them with an export. `null` = not limited (a
+ * key for every index can already reach all of them).
+ */
+function bucketScope(who: Principal | null, name: string, ix: IndexConfig): string[] | null {
+  if (!who?.indexes) return null;
+  return [ix.stagingPrefix ?? `staging/${name}/`, exportsOf(name)];
+}
+
+const inScope = (key: string, scope: readonly string[]) => scope.some((p) => key.startsWith(p));
 
 function bucketOf(env: SearchWorkerEnv, config: SearchWorkerConfig): BlobStore {
   const b = config.bucket ? (env[config.bucket] as BlobStore | undefined) : undefined;

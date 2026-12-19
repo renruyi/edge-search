@@ -19,6 +19,6 @@
   "vars": {
     "SEARCH_ADMIN_KEYS": "admin-key-1,admin-key-2",
     "SEARCH_KEYS": "search-key",
-    "SEARCH_API_KEYS": "[{\"key\": \"products-reader\", \"name\": \"products-reader\", \"indexes\": [\"products\"]}, {\"key\": \"sharded-writer\", \"indexes\": [\"sharded\"], \"ops\": [\"read\", \"write\"]}, {\"sha256\": \"a4ae87b73fa5645e6aee415a6f72be4dcbd99d057a7b40cb1b867c181d179260\", \"name\": \"hashed\", \"indexes\": [\"products\"], \"ops\": [\"read\"]}, {\"key\": \"limited-key\", \"name\": \"limited\", \"rateLimit\": \"RL_TEST\"}]",
+    "SEARCH_API_KEYS": "[{\"key\": \"products-reader\", \"name\": \"products-reader\", \"indexes\": [\"products\"]}, {\"key\": \"sharded-writer\", \"indexes\": [\"sharded\"], \"ops\": [\"read\", \"write\"]}, {\"sha256\": \"a4ae87b73fa5645e6aee415a6f72be4dcbd99d057a7b40cb1b867c181d179260\", \"name\": \"hashed\", \"indexes\": [\"products\"], \"ops\": [\"read\"]}, {\"key\": \"sharded-admin\", \"indexes\": [\"sharded\"], \"ops\": [\"read\", \"write\", \"admin\"]}, {\"key\": \"limited-key\", \"name\": \"limited\", \"rateLimit\": \"RL_TEST\"}]",
   },
 }
