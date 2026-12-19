@@ -141,6 +141,13 @@ the R2 benchmark the largest query held [see benchmarks](benchmarks.md#segments-
   `maxMergeDocs` live documents (default 200,000) run; larger ones are reported as `deferred` for the CLI
   (`es-segments compact` / `merge --all`). A merge streams the inputs' live stored documents (oldest first, bounded
   page reader) into a new segment keeping stamps, and carries over tombstones added while it ran.
+- **Schema changes**: the manifest records the schema fingerprint (id field, text field names in order, filterable
+  and sortable fields, geo, analyzer options), and every read and write (v1 and v2) refuses another fingerprint with
+  `schema_mismatch`. Text postings store one tf lane per text field in schema order, so adding, removing, renaming or
+  reordering a text field needs a rebuild under a new prefix (an emptied index keeps its fingerprint, so `clear()` is
+  not enough). Field weights are not in the fingerprint: they are applied at query time (blocks keep the build
+  weights only for tighter skip bounds, which loosen when the weights differ), so changing them scores old segments
+  exactly like a rebuild.
 - **GC** (`gc()`): deletes manifests beyond the newest `keep` (3) and segment objects only they referenced, after a
   grace period (1 h) so in-flight readers of an older generation finish.
 
