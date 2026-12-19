@@ -148,6 +148,7 @@ es-segments compact | merge --all | gc | info …
 
 - `bytes = retainedBytes + decodedBytes <= maxBytes` is strictly enforced by an O(1) doubly-linked LRU.
 - Pinned Hot Headers are protected from eviction by oversized unpinned entries.
+- A query's synchronous kernel phase reads only resident pages. Ranges it finds missing (evicted under a small per-query `pages.budget`, or blocks of very large postings that were not prefetched) are fetched and the phase is re-run, up to 2 times; a query that still misses fails with `SearchError('too_large')` instead of returning results with missing postings, columns or tombstones. Raise `pages.budget` if that happens.
 - Verified on 198,646 real job postings under `node --max-old-space-size=96`: **26.3 MB V8 heap + 60.4 MB ArrayBuffers = 86.8 MB peak** (well under Workers' 128 MB isolate limit).
 
 ## Columnar rollups (`computeRollups`)

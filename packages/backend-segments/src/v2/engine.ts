@@ -136,6 +136,12 @@ const SYNONYM_WEIGHT = 0.8;
 const MAX_TYPO_CANDIDATES = 24;
 /** Terms with postings <= 512 KiB are prefetched in full in 1 coalesced wave; larger lists prefetch skip tables first. */
 const FULL_POST_PREFETCH_CAP = 512 << 10;
+/**
+ * Times the synchronous kernel phase is re-run after fetching ranges it found missing from the page cache (postings
+ * evicted under a small page budget, or blocks of very large lists that were not prefetched). After that a query that
+ * still misses fails with `too_large` rather than returning incomplete results.
+ */
+const MAX_MISS_RETRIES = 2;
 
 type CursorStateV2 = {
   s: number;
@@ -356,7 +362,11 @@ export async function loadSegmentsV2(
 }
 
 /** Decodes tombstones for one segment (cached in bounded `SharedPageCacheV2`; 0 R2 reads when inline in manifest!). */
-function decodeDeletesSync(seg: ParsedSegmentV2, pages: PageReaderV2): RoaringBitmap | null {
+function decodeDeletesSync(
+  seg: ParsedSegmentV2,
+  pages: PageReaderV2,
+  tryRead: (key: string, offset: number, length: number) => Uint8Array | null,
+): RoaringBitmap | null {
   const e = seg.entry;
   if (e.deleted === 0) return null;
   if (e.inlineDeletes && e.inlineDeletes.length > 0) {
@@ -372,7 +382,7 @@ function decodeDeletesSync(seg: ParsedSegmentV2, pages: PageReaderV2): RoaringBi
     const cached = pages.getDecoded<RoaringBitmap>(ck);
     if (cached) return cached;
     const key = delKeyV2(seg.prefix, e.id, e.deletesKey);
-    const buf = pages.tryGet(key, 0, e.deletesSize);
+    const buf = tryRead(key, 0, e.deletesSize);
     if (!buf || buf.byteLength === 0) return null;
     // Detect Roaring header vs raw sorted u32 array: external `.del` uses RoaringBitmap.encode()!
     const bm = RoaringBitmap.decode(buf, 0);
@@ -660,7 +670,20 @@ export async function locateIdsV2(
       }),
     );
 
-    const deletes = decodeDeletesSync(seg, pages);
+    // The tombstones were prefetched above but may have been evicted by the id pages: read them again if so, rather
+    // than treating a miss as "no deletes" (which would resurrect deleted documents).
+    const delMisses: ByteRange[] = [];
+    const readDel = (key: string, offset: number, length: number): Uint8Array | null => {
+      const buf = pages.tryGet(key, offset, length);
+      if (!buf) delMisses.push({ key, offset, length });
+      return buf;
+    };
+    let deletes = decodeDeletesSync(seg, pages, readDel);
+    const delMiss = delMisses[0];
+    if (delMiss) {
+      const buf = await pages.read(delMiss.key, delMiss.offset, delMiss.length);
+      deletes = decodeDeletesSync(seg, pages, () => buf);
+    }
     const foundHere = new Set<string>();
     for (let pi = 0; pi < pageNums.length; pi++) {
       const p = pageNums[pi]!;
@@ -814,6 +837,15 @@ export async function executeSearchV2<D extends Doc>(
   const reqSortKey = sort.length > 0 ? sortOrderKey(sort) : '';
   const needFacetCols = new Set<string>(facetFields);
   if (collapse) needFacetCols.add(collapse.field);
+  /** Facet columns are read only when counts cannot come from the Hot Header (filtered / text / tombstones / collapse). */
+  const facetColsNeeded = (seg: ParsedSegmentV2): boolean =>
+    needFacetCols.size > 0 &&
+    (Boolean(collapse) ||
+      hasText ||
+      parsed.exclude.length > 0 ||
+      filters.length > 0 ||
+      Boolean(near) ||
+      seg.entry.deleted > 0);
 
   const wave2Extra: ByteRange[] = [];
   const prefixLeafPlans = new Map<
@@ -857,8 +889,7 @@ export async function executeSearchV2<D extends Doc>(
     }
 
     // Facet columns (only when requested AND needed: filtered / text / tombstones / collapse)
-    const isUnfilteredClean = !hasText && !parsed.exclude.length && !filters.length && !near && seg.entry.deleted === 0;
-    if (needFacetCols.size > 0 && (!isUnfilteredClean || collapse)) {
+    if (facetColsNeeded(seg)) {
       const hasPackedNeed = seg.meta.packedFacets.lanes.some((l) => needFacetCols.has(l.field));
       if (hasPackedNeed && !pages.getDecoded(`${seg.esegKey}#col:facets`)) {
         const sec = seg.sections.get(SEC_COL_FACETS);
@@ -1083,16 +1114,30 @@ export async function executeSearchV2<D extends Doc>(
 
   // Build synchronous views for every segment — reusing contiguous decoded views from bounded `SharedPageCacheV2`
   // (eliminating multi-page `assembleRange` memcpy & Roaring re-decoding on every warm query!)
-  const tryRead = (k2: string, off: number, len: number) => pages.tryGet(k2, off, len);
+  //
+  // Every synchronous read the results depend on goes through `tryRead`, which records the ranges that are not
+  // resident (evicted under a small page budget, or never prefetched for very large postings). The kernel stops or
+  // skips on a miss, so after the synchronous phase the engine fetches the recorded ranges and runs it again; only
+  // optional reads (contiguous posting cache, `ord.<key>` tables) use `pages.tryGet` directly.
+  const misses: ByteRange[] = [];
+  const tryRead = (k2: string, off: number, len: number): Uint8Array | null => {
+    const buf = pages.tryGet(k2, off, len);
+    if (!buf) misses.push({ key: k2, offset: off, length: len });
+    return buf;
+  };
 
   const buildSegViews = (seg: ParsedSegmentV2): SegmentColumnViews => {
     let packedFacets: Uint8Array | null = null;
+    const colsNeeded = facetColsNeeded(seg);
+    // Unneeded columns (counts come from the Hot Header) were not prefetched: reading them must not count as a miss.
+    const facetRead = colsNeeded ? tryRead : (k2: string, off: number, len: number) => pages.tryGet(k2, off, len);
     if (needFacetCols.size > 0) {
       const pck = `${seg.esegKey}#col:facets`;
       packedFacets = pages.getDecoded<Uint8Array>(pck) ?? null;
-      if (!packedFacets) {
+      if (!packedFacets && seg.meta.packedFacets.lanes.some((l) => needFacetCols.has(l.field))) {
         const packedSec = seg.sections.get(SEC_COL_FACETS);
-        const raw = packedSec && packedSec.length > 0 ? tryRead(seg.esegKey, packedSec.offset, packedSec.length) : null;
+        const raw =
+          packedSec && packedSec.length > 0 ? facetRead(seg.esegKey, packedSec.offset, packedSec.length) : null;
         if (raw) {
           packedFacets = raw;
           pages.setDecoded(pck, raw, raw.byteLength);
@@ -1107,10 +1152,11 @@ export async function executeSearchV2<D extends Doc>(
       let view = pages.getDecoded<{ col: DataView; multi: Uint8Array | null }>(wck);
       if (!view) {
         const csec = seg.sections.get(secColFacet(wf.field));
-        const cbuf = csec ? tryRead(seg.esegKey, csec.offset, csec.length) : null;
+        const cbuf = csec ? facetRead(seg.esegKey, csec.offset, csec.length) : null;
         if (!cbuf) continue;
         const fmsec = seg.sections.get(secColFacetMulti(wf.field));
-        const fmbuf = fmsec ? tryRead(seg.esegKey, fmsec.offset, fmsec.length) : null;
+        const fmbuf = fmsec && fmsec.length > 0 ? facetRead(seg.esegKey, fmsec.offset, fmsec.length) : null;
+        if (fmsec && fmsec.length > 0 && !fmbuf) continue;
         view = { col: new DataView(cbuf.buffer, cbuf.byteOffset, cbuf.byteLength), multi: fmbuf };
         pages.setDecoded(wck, view, cbuf.byteLength + (fmbuf?.byteLength ?? 0) + 64);
       }
@@ -1135,6 +1181,8 @@ export async function executeSearchV2<D extends Doc>(
           if (svbuf) {
             strs = decodeStringTable(svbuf);
             strBytes = svbuf.byteLength * 2;
+          } else if (svsec && svsec.length > 0) {
+            continue;
           }
         }
         view = new SortColumnView(sm, cbuf, strs);
@@ -1164,7 +1212,8 @@ export async function executeSearchV2<D extends Doc>(
       orderTable = pages.getDecoded<Uint32Array>(ock) ?? null;
       if (!orderTable) {
         const osec = seg.sections.get(secOrder(reqSortKey));
-        const obuf = osec ? tryRead(seg.esegKey, osec.offset, osec.length) : null;
+        // Optional: without the permutation table the kernel falls back to a bounded heap over the sort column.
+        const obuf = osec ? pages.tryGet(seg.esegKey, osec.offset, osec.length) : null;
         if (obuf) {
           orderTable = decodeOrderTable(obuf);
           pages.setDecoded(ock, orderTable, orderTable.byteLength);
@@ -1194,6 +1243,7 @@ export async function executeSearchV2<D extends Doc>(
     const postSec = seg.sections.get(SEC_POST);
     if (!e || !postSec || e.len === 0) return RoaringBitmap.EMPTY;
     const absOff = postSec.offset + e.off;
+    const missesBefore = misses.length;
     let bm: RoaringBitmap;
     if (e.kind === TermKind.RoaringKeyword) {
       const buf = tryRead(seg.esegKey, absOff, e.len);
@@ -1208,7 +1258,8 @@ export async function executeSearchV2<D extends Doc>(
       }
       bm = RoaringBitmap.fromSorted(docs);
     }
-    pages.setDecoded(ck, bm, Math.max(256, e.len * 2));
+    // A bitmap built while part of the posting was missing is wrong: use it for this (discarded) run, never cache it.
+    if (misses.length === missesBefore) pages.setDecoded(ck, bm, Math.max(256, e.len * 2));
     return bm;
   };
 
@@ -1229,7 +1280,8 @@ export async function executeSearchV2<D extends Doc>(
       const pck = `${seg.esegKey}#post:${e.off}`;
       inlineBuf = pages.getDecoded<Uint8Array>(pck) ?? null;
       if (!inlineBuf) {
-        const raw = tryRead(seg.esegKey, absOff, e.len);
+        // Optional fast path: when it misses, the per-block reads below record what is actually needed.
+        const raw = pages.tryGet(seg.esegKey, absOff, e.len);
         if (raw) {
           inlineBuf = raw;
           pages.setDecoded(pck, raw, raw.byteLength);
@@ -1237,17 +1289,28 @@ export async function executeSearchV2<D extends Doc>(
       }
     }
 
+    // A miss inside this list records the rest of the list (capped at a quarter of the page budget per miss), so one
+    // refetch usually covers every block the kernel did not get to after stopping at the first missing one.
+    const postEnd = absOff + e.len;
+    const missCap = Math.max(1, Math.floor(pages.budget / 4));
+    const readPost = inlineBuf
+      ? tryRead
+      : (k2: string, off: number, len: number): Uint8Array | null => {
+          const buf = pages.tryGet(k2, off, len);
+          if (!buf) misses.push({ key: k2, offset: off, length: Math.max(len, Math.min(postEnd - off, missCap)) });
+          return buf;
+        };
     const l0 =
       lay.l0Bytes > 0
         ? inlineBuf
           ? inlineBuf.subarray(0, lay.l0Bytes)
-          : tryRead(seg.esegKey, absOff, lay.l0Bytes)
+          : readPost(seg.esegKey, absOff, lay.l0Bytes)
         : null;
     const l1 =
       lay.l1Bytes > 0
         ? inlineBuf
           ? inlineBuf.subarray(lay.l0Bytes, lay.l0Bytes + lay.l1Bytes)
-          : tryRead(seg.esegKey, absOff + lay.l0Bytes, lay.l1Bytes)
+          : readPost(seg.esegKey, absOff + lay.l0Bytes, lay.l1Bytes)
         : null;
     // Clamp df <= totalRawDocs and floor IDF > 0 so BM25 scores are ALWAYS strictly positive (prevents boost sign-inversion!).
     const gdf = Math.min(totalRawDocs, globalDf.get(e.term) ?? e.df);
@@ -1264,13 +1327,13 @@ export async function executeSearchV2<D extends Doc>(
       textLayout,
       l0,
       l1,
-      tryRead,
+      readPost,
       inlineBuf,
     );
   };
 
-  const segViews = segs.map(buildSegViews);
-  const segDeletes = segs.map((seg) => decodeDeletesSync(seg, pages));
+  let segViews: SegmentColumnViews[] = [];
+  let segDeletes: Array<RoaringBitmap | null> = [];
   const scratch = createKernelScratch();
 
   /** Evaluates filter mask + range/geo row filters for segment `si` under an arbitrary filter list `fs`. */
@@ -1401,23 +1464,6 @@ export async function executeSearchV2<D extends Doc>(
     return { top: top.sorted(), segResults, zonesSkipped };
   };
 
-  const passAfter =
-    after && afterPos && !boosted && !collapse ? { o: afterPos.o, d: afterPos.d, s: after.s, v: after.v } : null;
-
-  let mode: 'and' | 'or' = after?.f ? 'or' : 'and';
-  const conjunctiveFacets = facetFields.filter((f) => !disjunctive.includes(f));
-  let mainPass = runPass(mode, filters, conjunctiveFacets, k, rank, passAfter);
-  if (
-    mode === 'and' &&
-    parsed.include.length > 1 &&
-    mainPass.top.length === 0 &&
-    mainPass.segResults.every((r) => r.counted === 0) &&
-    !after
-  ) {
-    mode = 'or';
-    mainPass = runPass(mode, filters, conjunctiveFacets, k, rank, passAfter);
-  }
-
   // Summarize totals & facets across segments
   const summarizeResults = (segRes: readonly KernelSegmentResult[], fields: readonly string[]) => {
     let total = 0;
@@ -1456,18 +1502,60 @@ export async function executeSearchV2<D extends Doc>(
     return { total, totalExact, facets: facetsExact ? facets : scaleFacets(facets, 1), facetsExact };
   };
 
+  const passAfter =
+    after && afterPos && !boosted && !collapse ? { o: afterPos.o, d: afterPos.d, s: after.s, v: after.v } : null;
+  const conjunctiveFacets = facetFields.filter((f) => !disjunctive.includes(f));
+
+  /** The whole synchronous phase: column views, tombstones, main pass (+ OR fallback) and disjunctive facet passes. */
+  const runSyncPhase = () => {
+    segViews = segs.map(buildSegViews);
+    segDeletes = segs.map((seg) => decodeDeletesSync(seg, pages, tryRead));
+    let mode: 'and' | 'or' = after?.f ? 'or' : 'and';
+    let mainPass = runPass(mode, filters, conjunctiveFacets, k, rank, passAfter);
+    if (
+      mode === 'and' &&
+      parsed.include.length > 1 &&
+      mainPass.top.length === 0 &&
+      mainPass.segResults.every((r) => r.counted === 0) &&
+      !after
+    ) {
+      mode = 'or';
+      mainPass = runPass(mode, filters, conjunctiveFacets, k, rank, passAfter);
+    }
+    // Disjunctive facets (synchronously over already-prefetched bitmaps & columns!)
+    const disjunctiveSummaries = new Map<string, ReturnType<typeof summarizeResults>>();
+    for (const df of disjunctive) {
+      const relaxed = withoutField(filters, df);
+      const dp = runPass(mode, relaxed, [df], 1, hasText ? 'score' : 'doc', null);
+      disjunctiveSummaries.set(df, summarizeResults(dp.segResults, [df]));
+    }
+    return { mode, mainPass, disjunctiveSummaries };
+  };
+
+  // Run, and while ranges were missing from the page cache: fetch them and run again. Results of a run with misses
+  // are discarded (a missed posting block means missed matches or exclusions), so they are never returned.
+  let syncResult = runSyncPhase();
+  for (let attempt = 0; misses.length > 0; attempt++) {
+    if (attempt >= MAX_MISS_RETRIES) {
+      throw new SearchError(
+        'too_large',
+        `query needs more postings and columns than fit in the page budget (${pages.budget} bytes); ` +
+          `${misses.length} ranges were still missing after ${MAX_MISS_RETRIES} refetches`,
+      );
+    }
+    await pages.prefetchMany(misses.splice(0));
+    syncResult = runSyncPhase();
+  }
+  const { mode, mainPass, disjunctiveSummaries } = syncResult;
+
   const mainSummary = summarizeResults(mainPass.segResults, conjunctiveFacets);
   let total = mainSummary.total;
   let totalExact = mainSummary.totalExact;
   let facetsExact = mainSummary.facetsExact;
   const facets: Record<string, Record<string, number>> = {};
 
-  // Disjunctive facets (synchronously over already-prefetched bitmaps & columns!)
   const disjunctiveResults = new Map<string, Record<string, number>>();
-  for (const df of disjunctive) {
-    const relaxed = withoutField(filters, df);
-    const dp = runPass(mode, relaxed, [df], 1, hasText ? 'score' : 'doc', null);
-    const ds = summarizeResults(dp.segResults, [df]);
+  for (const [df, ds] of disjunctiveSummaries) {
     disjunctiveResults.set(df, ds.facets[df] ?? {});
     if (!ds.facetsExact) facetsExact = false;
   }

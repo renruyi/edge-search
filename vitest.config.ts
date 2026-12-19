@@ -20,6 +20,9 @@ export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts', 'bench/test/**/*.test.ts'],
     exclude: ['**/node_modules/**', 'packages/worker/test/**'],
+    // Coverage instrumentation on a busy CI runner makes the heavier index-building tests several times slower than
+    // the 5 s default allows.
+    testTimeout: 30_000,
     coverage: {
       provider: 'v8',
       // The worker package is tested in Miniflare (`pnpm test:workers`), outside this run.

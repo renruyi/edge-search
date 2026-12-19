@@ -12,6 +12,13 @@ All packages share one version.
   index's sources, snapshots or staging — then search it) and `/export` over any prefix. They are now confined to the
   index's `stagingPrefix` (new option, default `staging/<index>/`) and `exports/<index>/`; keys for every index are
   unchanged. docs/worker.md listed the write routes as admin-only; corrected.
+- **segments** v2: a posting block, skip table, keyword bitmap, sort / facet / geo column or tombstone set missing from
+  the page cache during the synchronous kernel phase (evicted under a small page budget, or never prefetched for
+  postings over the contiguous-cache threshold) no longer reads as "end of list" / "no data", which silently dropped
+  `-word` exclusions, matches, filters, sort values and deletions (a text query whose skip table was missing could
+  also hang). The engine records every miss, fetches the ranges and re-runs the phase (at most 2 times), then fails with `too_large`;
+  partially decoded keyword bitmaps are no longer cached. `get()` re-reads evicted tombstones instead of returning
+  deleted documents.
 - **worker**: a malformed percent-encoded document id, a JSON body that is not an object (`null`, a number,
   an array), a non-string `prefix` / `keys` in `/ingest` and a non-numeric `limit` / `page` / `k` in the query string now
   answer 400 instead of 500. `checkConfig` rejects non-object index entries, fractional shard counts, invalid or
