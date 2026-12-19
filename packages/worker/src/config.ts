@@ -61,6 +61,11 @@ interface BaseIndexConfig {
   timeoutMs?: number;
   /** Add vector search (Cloudflare Vectorize + Workers AI) and fuse it with the keyword results. */
   hybrid?: HybridConfig;
+  /**
+   * Bucket key prefix that API keys limited to some indexes may `/ingest` from (default `staging/<index>/`). Such keys
+   * may also re-ingest and write exports under `exports/<index>/`; keys for every index are not limited.
+   */
+  stagingPrefix?: string;
 }
 
 /** One D1 database (`d1: ['DB']`) or several D1 shards (`d1: ['SHARD_0', 'SHARD_1', …]`). */
@@ -196,6 +201,8 @@ export function checkConfig(c: SearchWorkerConfig): SearchWorkerConfig {
     if (!NAME.test(name)) throw new Error(`index name ${JSON.stringify(name)} must match ${String(NAME)}`);
     if (!ix || typeof ix !== 'object') throw new Error(`index ${name}: expected an object`);
     if (!ix.schema) throw new Error(`index ${name}: missing schema`);
+    if (ix.stagingPrefix !== undefined && !(typeof ix.stagingPrefix === 'string' && ix.stagingPrefix.endsWith('/')))
+      throw new Error(`index ${name}: stagingPrefix must be a string ending in "/"`);
     if (ix.cacheTtl !== undefined && !(Number.isFinite(ix.cacheTtl) && ix.cacheTtl >= 0))
       throw new Error(`index ${name}: cacheTtl must be a non-negative number`);
     if (ix.backend === 'd1' && (!Array.isArray(ix.d1) || !ix.d1.length))
