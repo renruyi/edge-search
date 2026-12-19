@@ -50,7 +50,14 @@ export class Bp128TermView {
   private cachedBlockIdx = -1;
   private cachedScored = false;
   private cachedScratch: BlockScratch | null = null;
+  /** Multi-block list whose L0/L1 skip table was not resident: every block read reports a miss. */
+  private readonly skipMissing: boolean;
 
+  /**
+   * @param tryRead Synchronous page read; `null` means the range is not resident. The caller's reader is expected to
+   *   record every miss (the kernel itself stops or skips that list), so the engine can fetch the range and run the
+   *   query again instead of returning results with missing postings.
+   */
   constructor(
     readonly postKey: string,
     readonly postOff: number,
@@ -78,6 +85,7 @@ export class Bp128TermView {
     this.maxScore = isText
       ? (this.sameWeights ? this.combinedMul * ((maxImpact + 1) / 65535) : fallbackMax) * (1 + 1e-9)
       : 0;
+    this.skipMissing = this.nBlocks > 1 && !(l0Buf && l1Buf);
     if (this.nBlocks > 1 && l0Buf && l1Buf) {
       this.skip = new SkipTableView(df, this.nf, l0Buf, 0, l1Buf, 0);
       this.dataOffset = postOff + this.skip.dataRelOffset;
@@ -130,8 +138,14 @@ export class Bp128TermView {
     return [this.dataOffset + start, end - start];
   }
 
-  /** Decodes block `b` into `scratch` synchronously. Uses contiguous `inlineBuf` directly when resident (0 `tryRead`!). */
+  /**
+   * Decodes block `b` into `scratch` synchronously. Uses contiguous `inlineBuf` directly when resident (0 `tryRead`!).
+   * Returns `false` when the block (or the skip table locating it) is not in the page cache; the miss was recorded by
+   * the `tryRead` callback, and callers simply stop walking this list.
+   */
   decodeBlock(b: number, score: boolean, scratch: BlockScratch): boolean {
+    // Without its skip table a multi-block list cannot be decoded (decoding it as one block would read garbage).
+    if (this.skipMissing) return false;
     const count = this.skip ? this.skip.blockCount(b) : this.df;
     const prevLast = this.skip ? this.skip.blockPrevLast(b) : -1;
     if (this.inlineBuf) {
