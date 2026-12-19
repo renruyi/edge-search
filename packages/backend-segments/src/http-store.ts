@@ -5,10 +5,16 @@
  * ```
  * GET  {base}/o/<key>?offset=&length=   ranged read            GET {base}/o/<key>?small=<max>   whole small object
  * PUT  {base}/o/<key>[?if=<etag>|none]  put (412 on conflict)  HEAD {base}/o/<key>              size in x-object-size
- * GET  {base}/list?prefix=             JSON listing           POST {base}/delete  ["key", …]
+ * GET  {base}/list?prefix=[&limit=&cursor=]  listing           POST {base}/delete  ["key", …]
  * POST {base}/mpu/<key>  → {uploadId}  PUT {base}/mpu/<key>?id=&part=n → {partNumber, etag}
  * POST {base}/mpu/<key>?id=&done  body: parts JSON             DELETE {base}/mpu/<key>?id=      abort
  * ```
+ *
+ * Listing: with `limit` (1…1000) the answer is one page, `{objects: [{key, size, uploaded}, …], cursor?}`; pass
+ * `cursor` back for the next page, no `cursor` means the end. Without `limit` (clients before paging) the answer is
+ * the whole listing as a bare JSON array, streamed page by page from R2 — never collected in memory; a storage error
+ * mid-stream cuts the body, so the client sees malformed JSON rather than a 502. A client that gets a bare array back
+ * to a `limit` request is talking to an older handler and takes it as the complete listing.
  *
  * `HEAD /o/<key>` (404 when missing) lets a client check that a multipart upload landed when the response to its
  * `done` request was lost; older handlers answer 404 to it.
@@ -21,6 +27,32 @@
  */
 import { SearchError } from '@edge-search/core';
 import { r2Store, type R2Like } from './store.js';
+
+/** Largest page `GET /list?limit=` answers (R2's own list limit). */
+export const LIST_PAGE_MAX = 1000;
+
+/** The whole listing as a JSON array, encoded as R2 pages arrive (the pre-paging response shape). */
+function streamListing(items: AsyncIterable<unknown>): Response {
+  const it = items[Symbol.asyncIterator]();
+  const te = new TextEncoder();
+  let first = true;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(c) {
+      const n = await it.next();
+      if (n.done) {
+        c.enqueue(te.encode(first ? '[]' : ']'));
+        c.close();
+        return;
+      }
+      c.enqueue(te.encode((first ? '[' : ',') + JSON.stringify(n.value)));
+      first = false;
+    },
+    async cancel() {
+      await it.return?.();
+    },
+  });
+  return new Response(body, { headers: { 'content-type': 'application/json' } });
+}
 
 /** The multipart surface the handler needs beyond {@link R2Like}. */
 export interface R2Multipart extends R2Like {
@@ -112,9 +144,16 @@ export async function handleStoreRequest(
     if (path === '/list' && req.method === 'GET') {
       const prefix = url.searchParams.get('prefix') ?? '';
       if (!allow(prefix)) throw new SearchError('invalid_request', 'prefix not allowed');
-      const out = [];
-      for await (const x of store.list(prefix)) out.push(x);
-      return Response.json(out);
+      if (url.searchParams.has('limit')) {
+        const limit = Math.min(intParam('limit'), LIST_PAGE_MAX);
+        if (limit < 1) throw new SearchError('invalid_request', 'limit must be at least 1');
+        const page = await bucket.list({ prefix, cursor: url.searchParams.get('cursor') || undefined, limit });
+        return Response.json({
+          objects: page.objects.map((x) => ({ key: x.key, size: x.size, uploaded: x.uploaded.getTime() })),
+          ...(page.truncated && page.cursor ? { cursor: page.cursor } : {}),
+        });
+      }
+      return streamListing(store.list(prefix));
     }
     if (path === '/delete' && req.method === 'POST') {
       const list = await jsonBody<unknown>();

@@ -5,7 +5,7 @@
  * @module
  */
 import { SearchError } from '@edge-search/core';
-import type { SegmentStore } from '../src/store.js';
+import type { SegmentStore, StoredObjectInfo } from '../src/store.js';
 
 export interface HttpStoreOptions {
   /** Base URL of the mounted handler, e.g. `https://search.example.com/v1/store`. */
@@ -103,8 +103,19 @@ export function httpStore(o: HttpStoreOptions): SegmentStore {
       return r.status !== 412;
     },
     async *list(prefix) {
-      const r = await call(`/list?prefix=${encodeURIComponent(prefix)}`);
-      yield* (await r.json()) as Array<{ key: string; size: number; uploaded: number }>;
+      // Pages of up to 1000; an older handler ignores `limit` and answers the whole listing as a bare array.
+      let cursor: string | undefined;
+      do {
+        const q = `/list?prefix=${encodeURIComponent(prefix)}&limit=1000`;
+        const r = await call(cursor === undefined ? q : `${q}&cursor=${encodeURIComponent(cursor)}`);
+        const page = (await r.json()) as StoredObjectInfo[] | { objects: StoredObjectInfo[]; cursor?: string };
+        if (Array.isArray(page)) {
+          yield* page;
+          return;
+        }
+        yield* page.objects;
+        cursor = page.cursor || undefined;
+      } while (cursor !== undefined);
     },
     async delete(keys) {
       for (let i = 0; i < keys.length; i += 1000)

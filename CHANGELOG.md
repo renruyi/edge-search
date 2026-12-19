@@ -31,6 +31,10 @@ All packages share one version.
   aborts the multipart upload itself when a part upload or the complete fails (callers such as the v1 builder never
   called `abort()`), and a complete whose response was lost no longer fails the build: before each retry and after
   the last failure the client checks the object with the new `HEAD /o/<key>` route and accepts it at the expected size.
+- **segments**: the HTTP store's `GET /list` collected the whole listing in memory and answered it in one response. It
+  now takes optional `limit` (≤ 1000) and `cursor` and answers one page `{objects, cursor?}`; `httpStore` follows the
+  cursors. Without `limit` (older clients) it still answers the whole listing as a bare array, streamed page by page;
+  the new client accepts that shape from older handlers.
 - **segments**: `countingStore` counts string writes in UTF-8 bytes (was UTF-16 code units).
 - **segments**: `PageReader.readExact` (stored document blocks) rejects a short read from the store instead of caching
   the truncated bytes, like page reads already did.

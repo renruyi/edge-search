@@ -376,6 +376,45 @@ describe('httpStore ↔ handleStoreRequest', () => {
     expect(kinds(s)).toEqual(['create']);
   });
 
+  it('pages listings through cursors', async () => {
+    const s = serve();
+    const st = httpStore({ url: BASE, retries: 0 });
+    const keys = Array.from({ length: 7 }, (_, i) => `ix/p/${i}`);
+    for (const k of keys) await st.put(k, 'v');
+    await st.put('ix/q', 'v');
+    s.requests.length = 0;
+    const listed: string[] = [];
+    for await (const o of st.list('ix/p/')) {
+      expect(o).toMatchObject({ size: 1, uploaded: expect.any(Number) });
+      listed.push(o.key);
+    }
+    expect(listed).toEqual(keys);
+    expect(kinds(s)).toEqual(['list', 'list', 'list', 'list']); // the fake bucket's pages hold 2 keys
+    expect(new URL(s.requests[1]!.url).searchParams.get('cursor')).toBe('2');
+    const empty: string[] = [];
+    for await (const o of st.list('none/')) empty.push(o.key);
+    expect(empty).toEqual([]);
+  });
+
+  it('lists against an older handler that answers a bare array', async () => {
+    const s = serve();
+    const st = httpStore({ url: BASE, retries: 0 });
+    vi.stubGlobal('fetch', async (input: string) => {
+      s.requests.push({ method: 'GET', url: input, auth: null });
+      return Response.json([
+        { key: 'ix/a', size: 1, uploaded: 5 },
+        { key: 'ix/b', size: 2, uploaded: 6 },
+      ]);
+    });
+    const listed = [];
+    for await (const o of st.list('ix/')) listed.push(o);
+    expect(listed).toEqual([
+      { key: 'ix/a', size: 1, uploaded: 5 },
+      { key: 'ix/b', size: 2, uploaded: 6 },
+    ]);
+    expect(s.requests).toHaveLength(1);
+  });
+
   it('a whole index built and queried through the protocol', async () => {
     serve();
     const store = httpStore({ url: BASE, retries: 0 });
@@ -447,6 +486,43 @@ describe('handleStoreRequest input checks', () => {
     expect((await call('DELETE', '/o/ix/a')).r).toBeNull();
     expect((await call('GET', '/delete')).r).toBeNull();
     expect((await call('PUT', '/mpu/ix/a', 'x')).r).toBeNull(); // part upload without an upload id
+  });
+
+  it('answers a listing without limit in full, as a bare array (clients before paging)', async () => {
+    const { bucket, objects } = fakeBucket();
+    for (let i = 0; i < 5; i++) objects.set(`ix/k${i}`, { bytes: bytes(i), etag: 'e', uploaded: new Date(i) });
+    const get = async (q: string) => (await handleStoreRequest(new Request(`${BASE}/list?${q}`), '/list', bucket))!;
+    const all = await get('prefix=ix/');
+    expect(await all.json()).toEqual(
+      Array.from({ length: 5 }, (_, i) => ({ key: `ix/k${i}`, size: i, uploaded: i })), // spans 3 bucket pages
+    );
+    expect(await (await get('prefix=none/')).json()).toEqual([]);
+
+    const page = await (await get('prefix=ix/&limit=2')).json();
+    expect(page).toEqual({ objects: [expect.objectContaining({ key: 'ix/k0' }), expect.anything()], cursor: '2' });
+    const last = await (await get('prefix=ix/&limit=2&cursor=4')).json();
+    expect(last).toEqual({ objects: [{ key: 'ix/k4', size: 4, uploaded: 4 }] }); // no cursor: the end
+
+    const seen: Array<number | undefined> = [];
+    const list = bucket.list.bind(bucket);
+    bucket.list = (o) => (seen.push(o?.limit), list(o));
+    await get('prefix=ix/&limit=5000');
+    expect(seen).toEqual([1000]); // capped
+    for (const bad of ['0', '-1', 'x', '1.5']) expect((await get(`prefix=ix/&limit=${bad}`)).status).toBe(400);
+  });
+
+  it('a storage error in the middle of a full listing cuts the body', async () => {
+    const { bucket, objects } = fakeBucket();
+    for (let i = 0; i < 5; i++) objects.set(`ix/k${i}`, { bytes: bytes(1), etag: 'e', uploaded: new Date() });
+    const list = bucket.list.bind(bucket);
+    bucket.list = async (o) => {
+      if (o?.cursor) throw new Error('r2 down');
+      return list(o);
+    };
+    const r = (await handleStoreRequest(new Request(`${BASE}/list?prefix=ix/`), '/list', bucket))!;
+    await expect(r.json()).rejects.toThrow();
+    const paged = (await handleStoreRequest(new Request(`${BASE}/list?prefix=ix/&limit=2&cursor=2`), '/list', bucket))!;
+    expect(paged.status).toBe(502);
   });
 
   it('HEAD reports an object size, 404 when missing', async () => {
