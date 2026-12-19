@@ -13,7 +13,7 @@
  *
  * @module
  */
-import { pointOf, SearchError, type Doc } from '@edge-search/core';
+import { SearchError, type Doc } from '@edge-search/core';
 import { ByteWriter } from './bytes.js';
 import { pageFirsts, SegmentBuilder } from './builder.js';
 import type { Compressor } from './deflate.js';
@@ -57,12 +57,16 @@ export function mergePlan(m: Manifest, o: MergeOptions = {}): string[][] {
   return out;
 }
 
-/** Merges adjacent segments `ids` (oldest first) of an index into one and commits. Returns the new segment's id. */
+/**
+ * Merges adjacent segments `ids` (oldest first, at least one) of an index into one and commits. Returns the new
+ * segment's id. Retries manifest conflicts; fails when an input was merged away meanwhile.
+ */
 export async function mergeSegments(
   ix: SegmentsIndex,
   ids: readonly string[],
   o: { compress?: Compressor; budget?: number } = {},
 ): Promise<string> {
+  if (!ids.length) throw new SearchError('invalid_request', 'merge needs at least one segment');
   const s = ix.resolved;
   if (s.stored) {
     const needed = [
@@ -79,7 +83,6 @@ export async function mergeSegments(
         `merging needs every indexed field stored; missing ${missing.join(', ')}`,
       );
   }
-  void pointOf;
   const first = await loadManifest(ix.store, ix.prefix, ix.name, s.fingerprint);
   const m0 = first.manifest;
   const inputs = ids.map((id) => {
@@ -116,7 +119,7 @@ export async function mergeSegments(
       for (const i of is) await b.add(docs.get(i) as Doc, r.meta.stampMin + (stamps ? stamps.stamp(i) : i));
     }
   }
-  let meta = await b.finish();
+  const meta = await b.finish();
 
   for (let attempt = 0; attempt < 8; attempt++) {
     const cur = attempt === 0 ? first : await loadManifest(ix.store, ix.prefix, ix.name, s.fingerprint);
@@ -170,7 +173,6 @@ export async function mergeSegments(
       await ix.manifest(true);
       return out.id;
     }
-    meta = out === meta ? meta : meta;
   }
   throw new SearchError('backend_error', 'merge: too many concurrent writers (manifest conflicts)');
 }

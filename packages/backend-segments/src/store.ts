@@ -79,7 +79,7 @@ export function countingStore(
     },
     async put(key, data) {
       stats.writes++;
-      stats.bytesWritten += typeof data === 'string' ? data.length : data.length;
+      stats.bytesWritten += typeof data === 'string' ? utf8(data).length : data.length;
       return inner.put(key, data);
     },
     async putIf(key, data, etag) {

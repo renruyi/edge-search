@@ -13,6 +13,21 @@ import type { SegmentStore } from '../src/store.js';
 
 const etagOf = (b: Uint8Array) => createHash('md5').update(b).digest('hex');
 
+/** @internal Resolves on 'drain', or once the stream errors or closes (the caller then checks for the error). */
+export const drained = (ws: NodeJS.WritableStream): Promise<void> =>
+  new Promise((r) => {
+    const done = () => {
+      ws.off('drain', done);
+      ws.off('error', done);
+      ws.off('close', done);
+      r();
+    };
+    ws.once('drain', done);
+    ws.once('error', done);
+    ws.once('close', done);
+  });
+
+/** A {@link SegmentStore} on a local directory: keys map to files below `root`; `..` segments are rejected. */
 export function fsStore(root: string): SegmentStore {
   const path = (key: string) => {
     if (key.split('/').includes('..')) throw new SearchError('invalid_request', `bad key ${key}`);
@@ -90,15 +105,24 @@ export function fsStore(root: string): SegmentStore {
       await mkdir(dirname(path(key)), { recursive: true });
       const ws = createWriteStream(path(key));
       let size = 0;
-      const wait = (fn: (cb: (e?: Error | null) => void) => void) =>
-        new Promise<void>((res, rej) => fn((e) => (e ? rej(e) : res())));
+      // Stream errors (EISDIR, ENOSPC, …) surface from the next write / close instead of crashing the process as an
+      // unhandled 'error' event.
+      let failed: Error | null = null;
+      ws.on('error', (e) => (failed ??= e));
+      const check = () => {
+        if (failed) throw failed;
+      };
       return {
         async write(c) {
+          check();
           size += c.length;
-          if (!ws.write(c)) await new Promise((r) => ws.once('drain', r));
+          if (!ws.write(c)) await drained(ws);
+          check();
         },
         async close() {
-          await wait((cb) => ws.end(cb));
+          check();
+          await new Promise<void>((res, rej) => ws.end((e?: Error | null) => (e ? rej(e) : res())));
+          check();
           return size;
         },
         async abort() {

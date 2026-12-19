@@ -29,6 +29,7 @@ import {
   decodeCursor,
   encodeCursor,
   mergeFacets,
+  mergeSorted,
   ms,
   now,
   paging,
@@ -286,7 +287,7 @@ export class ShardedIndex<D extends Doc = Doc> implements SearchIndex<D> {
       merged = fused
         .slice(skip, skip + limit)
         .map((f) => ({ ...byKey.get(f.id)!, score: Math.round(f.score * 1e6) / 1e6 }));
-    } else merged = kWayMerge(lists, cmpHits, skip, limit);
+    } else merged = mergeSorted(lists, cmpHits, skip, limit);
 
     // Next cursor: per shard, the cursor of its last consumed hit; untouched shards keep theirs; 0 = exhausted.
     let cursor: string | null = null;
@@ -405,6 +406,11 @@ export class ShardedIndex<D extends Doc = Doc> implements SearchIndex<D> {
       }),
     );
     const partial = statuses.some((x) => !x.ok);
+    if (statuses.every((x) => !x.ok))
+      throw new SearchError(
+        'backend_error',
+        `every shard failed: ${statuses.map((x) => `shard ${x.shard}: ${x.error}`).join('; ')}`,
+      );
     let ok = results.map((r, i) => (r ? ([i, r] as const) : null)).filter((x) => !!x) as Array<
       readonly [number, SearchResponse<D>]
     >;
@@ -412,7 +418,7 @@ export class ShardedIndex<D extends Doc = Doc> implements SearchIndex<D> {
     if (ok.some(([, r]) => !isFallback(r) && r.total > 0)) ok = ok.filter(([, r]) => !isFallback(r));
     type Tagged = SearchHit<D> & { shard: number; pos: number };
     const lists: Tagged[][] = ok.map(([i, r]) => r.hits.map((h, pos) => ({ ...h, shard: i, pos })));
-    const all = kWayMerge(lists, compareHits(req.sort ?? []), 0, Infinity);
+    const all = mergeSorted(lists, compareHits(req.sort ?? []), 0, Infinity);
     const groups: Tagged[] = [];
     const byValue = new Map<string, Tagged>();
     for (const h of all) {
@@ -496,23 +502,6 @@ function afterKey(
   }
   if (!sort.length && h.score !== last.s) return last.s - h.score;
   return h.shard - last.h || 1;
-}
-
-function kWayMerge<T>(lists: T[][], cmp: (a: T, b: T) => number, skip: number, limit: number): T[] {
-  const idx = lists.map(() => 0);
-  const out: T[] = [];
-  let skipped = 0;
-  for (;;) {
-    let best = -1;
-    for (let i = 0; i < lists.length; i++) {
-      const v = lists[i]![idx[i]!];
-      if (v !== undefined && (best < 0 || cmp(v, lists[best]![idx[best]!]!) < 0)) best = i;
-    }
-    if (best < 0) return out;
-    const v = lists[best]![idx[best]!++]!;
-    if (skipped < skip) skipped++;
-    else if (out.push(v) >= limit) return out;
-  }
 }
 
 class ShardTimeout extends Error {}

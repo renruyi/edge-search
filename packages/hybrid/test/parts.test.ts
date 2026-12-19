@@ -6,6 +6,7 @@ import {
   MemoryVectorStore,
   translateFilters,
   vectorMetadata,
+  parseEmbeddings,
   weightedRrf,
   workersAiEmbedder,
   type AiLike,
@@ -79,6 +80,84 @@ describe('vectorMetadata', () => {
       c: 'one',
     });
     expect(() => vectorMetadata({ c: ['one', 'two'] }, { c: 'string' })).toThrow(/several values/);
+  });
+});
+
+describe('weightedRrf edge cases', () => {
+  it('ignores lists with a zero, negative or NaN weight and handles empty input', () => {
+    expect(weightedRrf([])).toEqual([]);
+    const out = weightedRrf([
+      { name: 'a', ids: ['x', 'y'] },
+      { name: 'zero', ids: ['z'], weight: 0 },
+      { name: 'neg', ids: ['n'], weight: -1 },
+      { name: 'nan', ids: ['m'], weight: Number.NaN },
+    ]);
+    expect(out.map((i) => i.id)).toEqual(['x', 'y']);
+  });
+  it('counts an id repeated inside one list once, at its first rank', () => {
+    const [a] = weightedRrf([{ name: 'a', ids: ['x', 'y', 'x'] }], 10);
+    expect(a).toEqual({ id: 'x', score: 1 / 11, ranks: { a: 1 } });
+  });
+  it('breaks ties by best rank, then id, deterministically', () => {
+    const out = weightedRrf([
+      { name: 'a', ids: ['b', 'a'] },
+      { name: 'b', ids: ['a', 'b'] },
+    ]);
+    expect(out.map((i) => i.id)).toEqual(['a', 'b']); // equal scores and best ranks: by id
+    const swapped = weightedRrf([
+      { name: 'a', ids: ['q'] },
+      { name: 'b', ids: ['p', 'q'] },
+    ]);
+    expect(swapped.map((i) => i.id)).toEqual(['q', 'p']); // q is in both lists
+  });
+  it('a heavier list outranks a lighter one', () => {
+    const out = weightedRrf([
+      { name: 'kw', ids: ['k'], weight: 1 },
+      { name: 'v', ids: ['v'], weight: 3 },
+    ]);
+    expect(out.map((i) => i.id)).toEqual(['v', 'k']);
+  });
+});
+
+describe('parseEmbeddings', () => {
+  it('accepts both response shapes and rejects the rest', () => {
+    expect(parseEmbeddings({ data: [[1, 2]] }, 1)).toEqual([[1, 2]]);
+    expect(parseEmbeddings({ data: [{ embedding: [3] }] }, 1)).toEqual([[3]]);
+    for (const bad of [null, undefined, {}, { data: 'x' }, { data: [[1]] }])
+      expect(() => parseEmbeddings(bad, 2), JSON.stringify(bad)).toThrow(/embedding model returned/);
+    expect(() => parseEmbeddings({ data: [{ nope: 1 }] }, 1)).toThrow(/unexpected shape/);
+    expect(() => parseEmbeddings({ data: [null] }, 1)).toThrow(/unexpected shape/);
+  });
+});
+
+describe('MemoryVectorStore errors', () => {
+  it('rejects wrong dimensions and oversized namespaces, and leaves the store untouched', async () => {
+    const s = new MemoryVectorStore({ dimensions: 2 });
+    await expect(s.upsert([{ id: 'a', values: [1] }])).rejects.toThrow(/dimensions/);
+    await expect(s.upsert([{ id: 'a', values: [1, 0], namespace: 'n'.repeat(65) }])).rejects.toThrow(/namespace/);
+    // a batch with one bad vector writes none of them
+    await expect(
+      s.upsert([
+        { id: 'ok', values: [1, 0] },
+        { id: 'bad', values: [1] },
+      ]),
+    ).rejects.toThrow();
+    expect((await s.describe()).vectorCount).toBe(0);
+  });
+  it('deletes by id, ignores unknown ids and round-trips getByIds', async () => {
+    const s = new MemoryVectorStore({ dimensions: 2 });
+    await s.upsert([
+      { id: 'a', values: [1, 0], metadata: { k: 'v' } },
+      { id: 'b', values: [0, 1] },
+    ]);
+    expect((await s.getByIds(['a', 'zzz']))[0]).toMatchObject({ id: 'a', values: [1, 0], metadata: { k: 'v' } });
+    await s.deleteByIds(['a', 'zzz']);
+    expect((await s.getByIds(['a', 'b'])).map((v) => v.id)).toEqual(['b']);
+    expect((await s.query([1, 0], { topK: 5 })).matches.map((m) => m.id)).toEqual(['b']);
+  });
+  it('rejects filters over the size limit', async () => {
+    const s = new MemoryVectorStore({ dimensions: 2 });
+    await expect(s.query([1, 0], { filter: { k: 'x'.repeat(2048) } })).rejects.toThrow(/filter too large/);
   });
 });
 
@@ -161,6 +240,19 @@ describe('workersAiEmbedder', () => {
     await expect(workersAiEmbedder(ai, { cacheSize: 0 }).embed(['x'], 'document')).rejects.toThrow(/384 dimensions/);
     expect(() => workersAiEmbedder(ai, { model: '@cf/x/unknown' })).toThrow(/pass dimensions/);
     expect(workersAiEmbedder(ai, { model: '@cf/x/unknown', dimensions: 384 }).dimensions).toBe(384);
+  });
+
+  it('wraps AI failures as backend errors without losing the message', async () => {
+    const ai: AiLike = {
+      async run() {
+        throw new Error('quota exceeded');
+      },
+    };
+    const err = await workersAiEmbedder(ai, { cacheSize: 0 })
+      .embed(['x'], 'document')
+      .catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'backend_error' });
+    expect((err as Error).message).toMatch(/quota exceeded/);
   });
 
   it('caches query vectors (LRU), not document vectors', async () => {

@@ -33,8 +33,9 @@ export function compareMerged(sort: readonly SortKey[]) {
 
 /** k-way merge of pre-sorted lists, returning the first `limit` after skipping `offset`. */
 export function mergeSorted<T>(lists: readonly T[][], cmp: (a: T, b: T) => number, offset: number, limit: number): T[] {
-  const idx = lists.map(() => 0);
   const out: T[] = [];
+  if (!(limit > 0)) return out;
+  const idx = lists.map(() => 0);
   let skipped = 0;
   for (;;) {
     let best = -1;

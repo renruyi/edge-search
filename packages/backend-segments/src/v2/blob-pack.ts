@@ -111,7 +111,8 @@ export function decodeBlobPointer(encoded: string): BlobPointer | null {
   if (hashIdx <= 0) return null;
   const packKey = encoded.slice(0, hashIdx);
   const parts = encoded.slice(hashIdx + 1).split(':');
-  if (parts.length !== 3) return null;
+  // Plain decimal integers only (`Number()` would also accept '', '0x20', '1e1', ' 32').
+  if (parts.length !== 3 || !parts.every((x) => /^\d+$/.test(x))) return null;
   const blockOff = Number(parts[0]);
   const blockLen = Number(parts[1]);
   const itemIdx = Number(parts[2]);
@@ -471,8 +472,11 @@ export class BlobPackReader {
     const slots = findMatchingSlots(dir, blobKey);
     if (slots.length === 0) return null;
 
-    // Usually exactly 1 slot; if a 64-bit hash collision occurs, inspect candidate slots & verify exact key
-    for (const slot of slots) {
+    // Usually exactly 1 slot; if a 64-bit hash collision occurs, inspect candidate slots & verify exact key.
+    // Slots are ascending, so walk them from the end: a key added twice resolves to its LAST value, like the
+    // `pointers` map returned by `BlobPackWriter.commit()`.
+    for (let si = slots.length - 1; si >= 0; si--) {
+      const slot = slots[si]!;
       const b = Math.floor(slot / dir.blockSize);
       const itemIdx = slot - b * dir.blockSize;
       const bOff = dir.blockOffsets[b]!;

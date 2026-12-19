@@ -629,9 +629,13 @@ export function createJsKernel(): KernelV2 {
 
     const r2 = near ? near.radiusKm * near.radiusKm : 0;
     const kmLng = near ? kmPerDegLng(near.lat) : 0;
+    // Zone min/max only cover numeric values, so zones cannot prune `Mixed` columns: a string value can satisfy a
+    // numeric bound (string comparison) even when every number in the zone is out of range.
     const zoneSpecs =
       cols.zones && ranges.length > 0
-        ? ranges.map((r) => ({ r, fi: cols.zones!.fields.indexOf(r.field) })).filter((x) => x.fi >= 0)
+        ? ranges
+            .map((r) => ({ r, fi: cols.zones!.fields.indexOf(r.field) }))
+            .filter((x) => x.fi >= 0 && cols.sortCols.get(x.r.field)?.kind !== SortColKind.Mixed)
         : [];
     const rangeViews = ranges.map((r) => ({ r, view: cols.sortCols.get(r.field) ?? null }));
 

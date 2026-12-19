@@ -347,7 +347,8 @@ function compileEqFilters(
       continue;
     }
     if (acc.kind === 'packed') {
-      const ord = acc.values.indexOf(targetStr);
+      // `''` matches missing values and a literal `""` alike (ord -1 path), as for every other column kind.
+      const ord = targetStr === '' ? -1 : acc.values.indexOf(targetStr);
       if (ord < 0 && targetStr !== '') return { list: [], impossible: true };
       list.push({ acc, targetOrd: ord, targetNum, targetStr });
       continue;
