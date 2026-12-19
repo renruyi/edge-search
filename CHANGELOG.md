@@ -12,6 +12,8 @@ All packages share one version.
   index's sources, snapshots or staging — then search it) and `/export` over any prefix. They are now confined to the
   index's `stagingPrefix` (new option, default `staging/<index>/`) and `exports/<index>/`; keys for every index are
   unchanged. docs/worker.md listed the write routes as admin-only; corrected.
+- **segments**: a `-word` or `-"phrase"` exclusion of a text term whose postings span more than one 128-document
+  block (format v1) read the skip table with the keyword layout and failed with `backend_error` (garbage read range).
 - **segments** v2: a posting block, skip table, keyword bitmap, sort / facet / geo column or tombstone set missing from
   the page cache during the synchronous kernel phase (evicted under a small page budget, or never prefetched for
   postings over the contiguous-cache threshold) no longer reads as "end of list" / "no data", which silently dropped
