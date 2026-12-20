@@ -76,6 +76,8 @@ export const SEC_COL_GEO = 'col_geo';
 export const SEC_COL_STAMP = 'col_stamp';
 export const SEC_IDS = 'ids';
 export const SEC_IDS_IDX = 'ids_idx';
+/** Versioned per-segment ID membership filter (see `idfilter.ts`); absent in segments written before it existed. */
+export const SEC_IDS_FILTER = 'ids_filter';
 export const SEC_DOCS = 'docs';
 export const SEC_DOCX = 'docx';
 

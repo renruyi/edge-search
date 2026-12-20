@@ -340,6 +340,12 @@ await ix.exportPage(0, 1000); // resumable scan in stamp order
 | `maxWriteDocs`                            | 10,000          | documents per `upsert` call                                                               |
 | `manifestTtlMs`                           | 2000            | how long a loaded manifest is reused                                                      |
 
+Format v2 (`SegmentsV2Index`, `@edge-search/segments/v2`): each new segment carries an `ids_filter` section (a
+versioned Bloom filter over its document IDs, default `idFilterBitsPerId: 18` ≈ 0.02 % false positives, 2.25 bytes per
+document; `0` writes none). `get`, `upsert` / `remove` tombstoning and `locateIdsV2` skip a segment's ID table when its
+filter rules an ID out, so a batch of new IDs reads only the filters. Segments without a filter (older versions, or
+`idFilterBitsPerId: 0`) use the ID table as before; merges write filters, so older indexes gain them over time.
+
 CLI: `es-segments build | attach | compact | merge | gc | info` (see [segments-design.md](segments-design.md)).
 
 ### `@edge-search/worker`

@@ -64,6 +64,11 @@ export interface SegmentsV2IndexOptions<D extends Doc = Doc> {
   inlineDocsMaxDocs?: number;
   /** Inline tombstone byte threshold before spilling to `.del` (default 16 KiB). */
   inlineTombstoneMaxBytes?: number;
+  /**
+   * Bits per document of each new segment's `ids_filter` (default 18: ~0.02 % false positives, 2.25 B/doc; `0` =
+   * no filter). ID lookups skip segments whose filter rules an ID out.
+   */
+  idFilterBitsPerId?: number;
   /** Page reader & cache options (`pageSize`, `budget`, `maxGet`, `coalesceGap`, `shared`, `cache`, `waitUntil`). */
   pages?: PageReaderV2Options;
   /** Isolate-wide shared LRU page cache (created automatically if `pages.shared` is not supplied and `sharedCacheBytes !== 0`). */
@@ -237,6 +242,7 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
       inlineDocsMaxDocs: this.o.inlineDocsMaxDocs,
       inlineTombstoneMaxBytes: this.o.inlineTombstoneMaxBytes,
       compress: this.o.compress,
+      idFilterBitsPerId: this.o.idFilterBitsPerId,
     });
     this.updateCachedManifest(r.manifest);
     return { count: r.upserted };
@@ -320,6 +326,7 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
       inlineDocsMaxDocs: this.o.inlineDocsMaxDocs,
       inlineTombstoneMaxBytes: this.o.inlineTombstoneMaxBytes,
       compress: this.o.compress,
+      idFilterBitsPerId: this.o.idFilterBitsPerId,
     };
     const r = await compactV2(cOpts);
     this.updateCachedManifest(r.manifest);
@@ -392,3 +399,4 @@ export * from './engine.js';
 export * from './client.js';
 export * from './rollup.js';
 export * from './blob-pack.js';
+export * from './idfilter.js';

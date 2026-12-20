@@ -94,6 +94,7 @@ import {
   SEC_DOCX,
   SEC_FV,
   SEC_IDS,
+  SEC_IDS_FILTER,
   SEC_IDS_IDX,
   SEC_POST,
   SEC_TYPO,
@@ -127,6 +128,7 @@ import {
   type RangeFilter,
   type SegmentColumnViews,
 } from './kernel.js';
+import { IdFilterView } from './idfilter.js';
 import { RoaringBitmap } from './roaring.js';
 import type { ByteRange, PageReaderV2 } from './store.js';
 
@@ -629,6 +631,9 @@ export async function locateIdsV2(
   for (const seg of segs) {
     const idxSec = seg.sections.get(SEC_IDS_IDX);
     if (idxSec && idxSec.length > 0) preRanges.push({ key: seg.esegKey, offset: idxSec.offset, length: idxSec.length });
+    const filterSec = seg.sections.get(SEC_IDS_FILTER);
+    if (filterSec && filterSec.length > 0)
+      preRanges.push({ key: seg.esegKey, offset: filterSec.offset, length: filterSec.length });
     if (seg.entry.deleted > 0 && !seg.entry.inlineDeletes && seg.entry.deletesKey && seg.entry.deletesSize) {
       preRanges.push({
         key: delKeyV2(seg.prefix, seg.entry.id, seg.entry.deletesKey),
@@ -652,9 +657,19 @@ export async function locateIdsV2(
       pages.tryGet(seg.esegKey, idxSec.offset, idxSec.length) ??
       (await pages.read(seg.esegKey, idxSec.offset, idxSec.length));
     const idIdx = new IdIndexView(idxBuf);
+    // Membership filter (absent in segments written before it existed): IDs it rules out need no `ids` page.
+    const filterSec = seg.sections.get(SEC_IDS_FILTER);
+    let filter: IdFilterView | null = null;
+    if (filterSec && filterSec.length > 0) {
+      filter = IdFilterView.open(
+        pages.tryGet(seg.esegKey, filterSec.offset, filterSec.length) ??
+          (await pages.read(seg.esegKey, filterSec.offset, filterSec.length)),
+      );
+    }
     const pageJobs = new Map<number, string[]>();
     for (const id of remaining) {
-      const [h1] = hashes.get(id)!;
+      const [h1, h2] = hashes.get(id)!;
+      if (filter && !filter.mayContain(h1, h2)) continue;
       for (const p of idIdx.pagesFor(h1)) {
         let list = pageJobs.get(p);
         if (!list) pageJobs.set(p, (list = []));

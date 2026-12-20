@@ -57,6 +57,8 @@ Each immutable segment consists of **1–2 objects** (down from ~12 files/segmen
     geo postings), `col_facets` (interleaved auto-packed facet lanes), `col_f.*` / `col_fm.*` (wide/multi-valued facets),
     `col_s.*` / `sv.*` (auto-narrowed sortable columns + string tables), `col_geo` (`f32` lat/lng pairs), `ord.*`
     (precomputed secondary sort permutations), `col_stamp` (only when non-dense), `ids` (sorted dual-53-bit-hash table),
+    `ids_filter` (versioned Bloom filter over the same ID hashes, 18 bits/doc ≈ 0.02 % false positives; ID lookups
+    read an `ids` page only for IDs the filter admits; absent in segments written before it existed),
     and optional inline `docs` (`inlineDocs: true` for deltas ≤ 2,048 docs → **2 R2 PUTs per delta**, 3 Class A ops
     total including manifest swap).
 - **`<prefix>/seg/<id>.docs`** (standalone `EDOC2` file for larger base segments): 32-doc compressed blocks + trailing

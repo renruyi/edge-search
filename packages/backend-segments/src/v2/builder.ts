@@ -82,6 +82,7 @@ import {
   SEC_DOCX,
   SEC_FV,
   SEC_IDS,
+  SEC_IDS_FILTER,
   SEC_IDS_IDX,
   SEC_POST,
   SEC_TYPO,
@@ -100,6 +101,7 @@ import {
   type SegmentManifestEntryV2,
   type SegmentMetaV2,
 } from './format.js';
+import { encodeIdFilter, ID_FILTER_DEFAULT_BITS_PER_ID, IdFilterView } from './idfilter.js';
 import { RoaringBitmap } from './roaring.js';
 import { PageReaderV2, type PutOptionsV2, type SegmentStoreV2 } from './store.js';
 
@@ -334,6 +336,11 @@ export interface SegmentBuilderV2Options {
   maxHotTypoBytes?: number;
   /** Max byte size of `docx` offset table to embed inside the Hot Header (default 512 KiB ≈ 2M docs). */
   maxHotDocxBytes?: number;
+  /**
+   * Bits per document of the `ids_filter` section (default 18: about 0.02 % false positives, 2.25 bytes per
+   * document); `0` writes no filter (ID lookups then read the `ids` table, like segments from older versions).
+   */
+  idFilterBitsPerId?: number;
 }
 
 export interface BuiltSegmentV2 {
@@ -723,6 +730,10 @@ export class SegmentBuilderV2 {
     }
 
     coldSections.push({ name: SEC_IDS, data: idsBytes });
+    const idFilterBits = this.o.idFilterBitsPerId ?? ID_FILTER_DEFAULT_BITS_PER_ID;
+    if (idFilterBits > 0 && n > 0) {
+      coldSections.push({ name: SEC_IDS_FILTER, data: encodeIdFilter(docIds.map(idHashes), idFilterBits) });
+    }
 
     // 6. Stored documents: inline inside `.eseg` (small deltas -> 1 file!) or standalone `EDOC2` `.docs` file.
     const docSchemaKeys = collectDocSchemaKeys(storedDocs);
@@ -840,9 +851,10 @@ async function findLocalDocIdsInSegment(
   store: SegmentStoreV2,
   prefix: string,
   entry: SegmentManifestEntryV2,
-  targets: ReadonlyArray<readonly [number, number]>,
+  allTargets: ReadonlyArray<readonly [number, number]>,
   reader: PageReaderV2,
 ): Promise<number[]> {
+  let targets = allTargets;
   if (entry.docs === 0 || targets.length === 0) return [];
   const key = esegKeyV2(prefix, entry.id);
   reader.setSize(key, entry.esegSize);
@@ -852,6 +864,16 @@ async function findLocalDocIdsInSegment(
   const idsSec = hot.sections.get(SEC_IDS);
   const idxSec = hot.sections.get(SEC_IDS_IDX);
   if (!idsSec || idsSec.length === 0 || !idxSec) return [];
+
+  // Membership filter first (segments written before it existed have none): IDs it rules out need no `ids` page.
+  const filterSec = hot.sections.get(SEC_IDS_FILTER);
+  if (filterSec && filterSec.length > 0) {
+    const filter = IdFilterView.open(await reader.read(key, filterSec.offset, filterSec.length));
+    if (filter) {
+      targets = targets.filter(([h1, h2]) => filter.mayContain(h1, h2));
+      if (targets.length === 0) return [];
+    }
+  }
 
   const idxBuf = hot.hotSlice(SEC_IDS_IDX) ?? (await reader.read(key, idxSec.offset, idxSec.length));
   const idIdx = new IdIndexView(idxBuf);
@@ -1043,6 +1065,8 @@ export interface AppendDeltaV2Options {
   maxRetries?: number;
   /** Inline tombstone cap override (default `INLINE_TOMBSTONE_MAX_BYTES`). */
   inlineTombstoneMaxBytes?: number;
+  /** `ids_filter` bits per document of the new delta segment (see `SegmentBuilderV2Options.idFilterBitsPerId`). */
+  idFilterBitsPerId?: number;
 }
 
 export interface AppendDeltaV2Result {
@@ -1100,6 +1124,7 @@ export async function appendDeltaV2(opts: AppendDeltaV2Options): Promise<AppendD
       inlineDocs: opts.inlineDocs,
       inlineDocsMaxDocs: opts.inlineDocsMaxDocs,
       compress: opts.compress,
+      idFilterBitsPerId: opts.idFilterBitsPerId,
     });
   }
 
@@ -1120,6 +1145,7 @@ export async function appendDeltaV2(opts: AppendDeltaV2Options): Promise<AppendD
         inlineDocs: opts.inlineDocs,
         inlineDocsMaxDocs: opts.inlineDocsMaxDocs,
         compress: opts.compress,
+        idFilterBitsPerId: opts.idFilterBitsPerId,
       });
     }
 
@@ -1260,6 +1286,8 @@ export interface CompactV2Options {
   decompress?: (b: Uint8Array) => Promise<Uint8Array>;
   maxRetries?: number;
   inlineTombstoneMaxBytes?: number;
+  /** `ids_filter` bits per document of the merged segment (default 18; merges add filters to old segments). */
+  idFilterBitsPerId?: number;
 }
 
 export interface CompactV2Result {
@@ -1366,6 +1394,7 @@ export async function compactV2(opts: CompactV2Options): Promise<CompactV2Result
       inlineDocs: opts.inlineDocs,
       inlineDocsMaxDocs: opts.inlineDocsMaxDocs,
       compress: opts.compress,
+      idFilterBitsPerId: opts.idFilterBitsPerId,
     });
     for (const { doc, stamp } of docById.values()) {
       builder.add(doc, stamp);

@@ -6,6 +6,16 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Added
+
+- **segments** v2: per-segment document-ID filter (`ids_filter` section, versioned Bloom filter over the ID hashes,
+  default 18 bits per document ≈ 0.02 % false positives, 2.25 bytes per document). `locateIdsV2` (used by `get`) and the
+  tombstone search of `upsert` / `remove` / compaction skip a segment's `ids` pages for IDs its filter rules out: a batch
+  of 1,000 new IDs no longer reads (nearly) every `ids` page of every segment. New option `idFilterBitsPerId`
+  (`SegmentsV2Index`, `SegmentBuilderV2`, `appendDeltaV2`, `compactV2`; `0` = no filter). Backward compatible:
+  segments without the section, or with a filter version a reader does not know, use the `ids` table as before; merges
+  write filters, so older indexes gain them as they compact. Older readers ignore the new section.
+
 ### Fixed
 
 - **worker** (security): API keys limited to some indexes could `/ingest` any object in the shared R2 bucket (another
