@@ -6,6 +6,15 @@ All packages share one version.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-20
+
+### Fixed
+
+- **segments** v2: `SharedPageCacheV2` no longer shares in-flight fetch promises across `PageReaderV2` instances by
+  default on Cloudflare Workers (`navigator.userAgent === 'Cloudflare-Workers'`), preventing cross-request promise
+  rejection errors under `handle_cross_request_promise_resolution` while still sharing resolved cached page bytes.
+  Override with `new SharedPageCacheV2(maxBytes, { shareInflight })` or `PageReaderV2Options.shareInflight`.
+
 ## [0.5.0] - 2026-12-20
 
 ### Added
@@ -328,7 +337,8 @@ First release.
 - `filters` accept `{ any }`, `{ all }`, `{ not }` and ranges besides arrays (arrays still mean "all of").
 - Memory snapshots use format v2 (older snapshots are rebuilt from the source automatically).
 
-[Unreleased]: https://github.com/renruyi/edge-search/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/renruyi/edge-search/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/renruyi/edge-search/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/renruyi/edge-search/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/renruyi/edge-search/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/renruyi/edge-search/compare/v0.2.0...v0.3.0

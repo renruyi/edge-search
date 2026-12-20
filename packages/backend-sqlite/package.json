@@ -1,6 +1,6 @@
 {
   "name": "@edge-search/sqlite",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "SQLite FTS5 edge-search backend for Cloudflare D1 and Durable Object SQLite (and node:sqlite).",
   "license": "MIT",
   "type": "module",

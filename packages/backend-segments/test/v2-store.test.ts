@@ -682,6 +682,28 @@ describe('PageReaderV2', () => {
     expect(totalSfHits).toBeGreaterThanOrEqual(4);
   });
 
+  it('does not share inflight promises across readers when shareInflight is false, while still sharing cached bytes', async () => {
+    const store = memoryStoreV2({ instrumentation: { latencyMs: 15 } });
+    const data = patternBytes(128 << 10, 11);
+    await store.put('seg/no-sf.eseg', data);
+    store.resetStats();
+
+    const shared = new SharedPageCacheV2(4 << 20, { shareInflight: false });
+    const makeReader = () => new PageReaderV2(store, { pageSize: 32 << 10, shared, sizeOf: () => data.byteLength });
+    const readers = [makeReader(), makeReader()];
+    const results = await Promise.all(readers.map((r) => r.read('seg/no-sf.eseg', 1000, 40_000)));
+    for (const out of results) expectBytesEqual(out, data.subarray(1000, 41_000));
+    expect(readers.reduce((s, r) => s + r.stats.singleflightHits, 0)).toBe(0);
+    expect(store.stats.classB).toBe(2);
+
+    // Subsequent reader hits the shared bytes cache with 0 store GETs.
+    const r3 = makeReader();
+    const out3 = await r3.read('seg/no-sf.eseg', 1000, 40_000);
+    expectBytesEqual(out3, data.subarray(1000, 41_000));
+    expect(store.stats.classB).toBe(2);
+    expect(r3.stats.sharedHits).toBeGreaterThanOrEqual(2);
+  });
+
   it('integrates with Cloudflare Cache API (immutable) for 0 origin reads on cold isolate', async () => {
     const store = memoryStoreV2();
     const data = patternBytes(128 << 10, 41);

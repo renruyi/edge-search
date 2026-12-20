@@ -1117,12 +1117,30 @@ type CacheNode = BytesCacheNode | DecodedCacheNode;
  * same `maxBytes` budget and unified LRU (`bytes = retainedBytes + decodedBytes <= maxBytes`), without allowing
  * oversized unpinned objects to evict pinned Hot Headers.
  */
+function isCloudflareWorkersRuntime(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof (navigator as { userAgent?: unknown }).userAgent === 'string' &&
+    (navigator as { userAgent: string }).userAgent === 'Cloudflare-Workers'
+  );
+}
+
+export interface SharedPageCacheV2Options {
+  /**
+   * Share in-flight fetch promises across readers sharing this cache. Defaults to `false` on Cloudflare Workers
+   * (where `handle_cross_request_promise_resolution` rejects promises shared across HTTP requests once the creator
+   * request ends) and `true` elsewhere (Node, Fly, containers). Resolved page bytes are always shared.
+   */
+  shareInflight?: boolean;
+}
+
 export class SharedPageCacheV2 {
   private readonly bytesMap = new Map<string, BytesCacheNode>();
   private readonly decodedMap = new Map<string, DecodedCacheNode>();
   private readonly buffers = new Map<ArrayBufferLike, BufferTrack>();
-  /** Cross-reader singleflight table keyed by cache key. */
+  /** Cross-reader singleflight table keyed by cache key (used only when `shareInflight` is true). */
   readonly inflight = new Map<string, Promise<Uint8Array>>();
+  readonly shareInflight: boolean;
   /** Oldest (LRU) node at `head`, newest (MRU) node at `tail`. */
   private head: CacheNode | null = null;
   private tail: CacheNode | null = null;
@@ -1131,8 +1149,12 @@ export class SharedPageCacheV2 {
   private _decodedBytes = 0;
   private _pinnedBytes = 0;
 
-  constructor(readonly maxBytes = 32 << 20) {
+  constructor(
+    readonly maxBytes = 32 << 20,
+    opts?: SharedPageCacheV2Options,
+  ) {
     if (maxBytes <= 0) throw new RangeError('SharedPageCacheV2 maxBytes must be > 0');
+    this.shareInflight = opts?.shareInflight ?? !isCloudflareWorkersRuntime();
   }
 
   /** Exact sum of distinct `ArrayBuffer.byteLength` currently retained for raw pages. */
@@ -1472,6 +1494,8 @@ export interface PageReaderV2Options {
    * stable chunk keys. Defaults to `true` whenever `cache` is provided or `store.preferAlignedChunks` is true.
    */
   alignExactReads?: boolean;
+  /** Override `shared.shareInflight` for this reader. */
+  shareInflight?: boolean;
 }
 
 export interface PageStatsV2 {
@@ -1547,8 +1571,10 @@ export class PageReaderV2 {
     this.coalesceGap = Math.max(0, o.coalesceGap ?? 64 << 10);
     this.decodedPrefix = o.namespace ? `${o.namespace}|` : '';
     this.local = new SharedPageCacheV2(this.budget);
-    // Share singleflight table across readers sharing the same SharedPageCacheV2.
-    this.loading = o.shared ? o.shared.inflight : new Map();
+    // Share singleflight table across readers only when allowed (off by default on Cloudflare Workers because
+    // sharing I/O promises across HTTP requests fails under `handle_cross_request_promise_resolution`).
+    const shareInflight = o.shareInflight ?? o.shared?.shareInflight ?? false;
+    this.loading = o.shared && shareInflight ? o.shared.inflight : new Map();
   }
 
   /** Registers an object's known byte length (used to clamp tail page reads and validate bounds). */
