@@ -1,6 +1,6 @@
 # edge-search
 
-**[Website](https://edgesearch.dev)** · **[Docs](https://edgesearch.dev/docs)** · **[Open-Source Overview](https://edgesearch.dev/open-source)** · **[Benchmarks](https://edgesearch.dev/open-source/benchmarks)** · **[llms.txt](https://edgesearch.dev/llms.txt)**
+**[Website](https://edgesearch.dev)** · **[Docs](https://edgesearch.dev/docs)** · **[MCP Server (AI Agents)](https://edgesearch.dev/mcp-server)** · **[Benchmarks](https://edgesearch.dev/open-source/benchmarks)** · **[Cost Guides](https://edgesearch.dev/guides)** · **[llms.txt](https://edgesearch.dev/llms.txt)**
 
 Full-text search for **Cloudflare Workers**, **Node.js**, and **Browsers** that scales from 1,000 to 100M+ documents —
 with no always-on search servers. Your index lives where Cloudflare already keeps your data (R2, D1, Durable Object
@@ -226,9 +226,28 @@ nothing per query). The mixed suite includes exact sorted queries, the most expe
 ² Local wrangler dev serves all D1 databases from one thread; on Cloudflare shards run in parallel, so the estimate is
 one shard of the split measured alone.
 
+## MCP Server for AI Agents
+
+Connect Claude Code, Cursor, Antigravity, Windsurf, or any Streamable HTTP MCP client directly to EdgeSearch:
+
+- **Remote MCP Endpoint:** `https://edgesearch.dev/mcp` (Streamable HTTP `2025-03-26`)
+- **Server Card:** `https://edgesearch.dev/.well-known/mcp/server-card.json`
+- **Setup Guide:** [edgesearch.dev/mcp-server](https://edgesearch.dev/mcp-server)
+
+```bash
+# Zero-auth quick test (demo index + search cost calculator + docs search)
+claude mcp add --transport http edgesearch https://edgesearch.dev/mcp
+
+# Connected to your own EdgeSearch Cloud cluster (BM25, typos, facets, AI vectors & SQL)
+claude mcp add --transport http edgesearch https://edgesearch.dev/mcp \
+  --header "Authorization: ApiKey $EDGESEARCH_API_KEY"
+```
+
+Includes 3 zero-auth tools (`search_demo_index`, `estimate_search_cost`, `search_edgesearch_docs`), 7 authenticated cluster tools (`list_indices`, `get_mapping`, `search_index`, `index_documents`, `get_document`, `delete_document`, `sql_query`), and 3 Markdown resources (`edgesearch://llms.txt`, `edgesearch://docs/quickstart`, `edgesearch://docs/compatibility`).
+
 ## Documentation
 
-- **Managed Cloud & AI Docs**: [edgesearch.dev](https://edgesearch.dev) · [EdgeSearch Docs](https://edgesearch.dev/docs) · [Architecture](https://edgesearch.dev/open-source/architecture) · [Comparisons](https://edgesearch.dev/compare) · [llms.txt](https://edgesearch.dev/llms.txt) · [llms-full.txt](https://edgesearch.dev/llms-full.txt)
+- **Managed Cloud & AI Docs**: [edgesearch.dev](https://edgesearch.dev) · [EdgeSearch Docs](https://edgesearch.dev/docs) · [MCP Server](https://edgesearch.dev/mcp-server) · [Search Cost Guides](https://edgesearch.dev/guides) · [Architecture](https://edgesearch.dev/open-source/architecture) · [Comparisons](https://edgesearch.dev/compare) · [llms.txt](https://edgesearch.dev/llms.txt) · [llms-full.txt](https://edgesearch.dev/llms-full.txt)
 - [Releasing & internal consumers](docs/releasing.md) · [API reference](docs/api.md) · [Hybrid search](docs/hybrid.md) · [Ranking boosts & geo](docs/ranking.md) · [Architecture](docs/architecture.md) · [Scaling guide](docs/scaling.md) ·
   [Cost guide](docs/costs.md) · [Sharding](docs/sharding.md) · [Search Worker](docs/worker.md)
 - [Benchmarks](docs/benchmarks.md) · [Relevance](docs/relevance.md) ·

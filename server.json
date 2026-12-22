@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.renruyi/edge-search",
+  "title": "EdgeSearch",
+  "description": "Drop-in Elasticsearch 8.x & Algolia v1 REST search with AI vector + hybrid RRF and SQL over Cloudflare R2 (10x cheaper, 25x faster typo search).",
+  "version": "1.0.0",
+  "websiteUrl": "https://edgesearch.dev/mcp-server",
+  "repository": {
+    "url": "https://github.com/renruyi/edge-search",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://edgesearch.dev/logo-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    },
+    {
+      "src": "https://edgesearch.dev/logo.svg",
+      "mimeType": "image/svg+xml"
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://edgesearch.dev/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Optional for public demo, search cost estimator, and docs tools. Set to 'ApiKey <YOUR_EDGESEARCH_API_KEY>' (or 'Bearer <key>') for cluster search, indexing, and SQL tools.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
