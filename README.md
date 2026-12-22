@@ -1,5 +1,7 @@
 # edge-search
 
+**[Website](https://edgesearch.dev)** · **[Docs](https://edgesearch.dev/docs)** · **[Open-Source Overview](https://edgesearch.dev/open-source)** · **[Benchmarks](https://edgesearch.dev/open-source/benchmarks)** · **[llms.txt](https://edgesearch.dev/llms.txt)**
+
 Full-text search for **Cloudflare Workers**, **Node.js**, and **Browsers** that scales from 1,000 to 100M+ documents —
 with no always-on search servers. Your index lives where Cloudflare already keeps your data (R2, D1, Durable Object
 SQLite), queries run in your Worker or directly in the browser off an R2 Custom Domain CDN, and an idle index costs
@@ -11,6 +13,7 @@ only object storage.
 
 > **Powered by edge-search**:
 >
+> - **[EdgeSearch Cloud](https://edgesearch.dev)** — the managed serverless **Elasticsearch 8.15.0**, **Algolia v1 REST** (InstantSearch UI), and **AI vector + hybrid search** cloud built on `@edge-search/*`, with per-tenant AES-256-GCM encryption, RBAC, and zero idle server bills ([docs](https://edgesearch.dev/docs) · [llms.txt](https://edgesearch.dev/llms.txt)).
 > - **[VisaJobs.io](https://visajobs.io)** — a live H-1B visa-sponsored US job search engine indexing **1.1M+ live jobs**; its real production corpus and query workload drove **Format v2** and our open, oracle-verified [benchmark suite](bench/visajobs/README.md).
 > - **[Vidsue](https://vidsue.com) clip search** — BM25 + Porter stemming + typo-tolerant transcript and clip search powering Vidsue's video studio (which also produced the launch film above).
 
@@ -225,6 +228,7 @@ one shard of the split measured alone.
 
 ## Documentation
 
+- **Managed Cloud & AI Docs**: [edgesearch.dev](https://edgesearch.dev) · [EdgeSearch Docs](https://edgesearch.dev/docs) · [Architecture](https://edgesearch.dev/open-source/architecture) · [Comparisons](https://edgesearch.dev/compare) · [llms.txt](https://edgesearch.dev/llms.txt) · [llms-full.txt](https://edgesearch.dev/llms-full.txt)
 - [Releasing & internal consumers](docs/releasing.md) · [API reference](docs/api.md) · [Hybrid search](docs/hybrid.md) · [Ranking boosts & geo](docs/ranking.md) · [Architecture](docs/architecture.md) · [Scaling guide](docs/scaling.md) ·
   [Cost guide](docs/costs.md) · [Sharding](docs/sharding.md) · [Search Worker](docs/worker.md)
 - [Benchmarks](docs/benchmarks.md) · [Relevance](docs/relevance.md) ·
