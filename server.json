@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.renruyi/edge-search",
   "title": "EdgeSearch",
-  "description": "Drop-in Elasticsearch 8.x & Algolia v1 REST search with AI vector + hybrid RRF and SQL over Cloudflare R2 (10x cheaper, 25x faster typo search).",
+  "description": "EdgeSearch MCP: drop-in Elasticsearch & Algolia search with AI vectors, hybrid RRF and SQL.",
   "version": "1.0.0",
   "websiteUrl": "https://edgesearch.dev/mcp-server",
   "repository": {
