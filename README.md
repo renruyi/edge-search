@@ -21,10 +21,10 @@ edge-search (v2):    Query → Stateless 128 MiB V8 Isolate / Browser
 
 ## MIT Open Source vs. EdgeSearch Cloud
 
-| Layer | What's Included |
-| --- | --- |
-| **`@edge-search/*` (MIT — this repo)** | Core search engine (`SearchIndex` contract), immutable **Format v2 `.eseg`** engine & offline CLI, `TypoVocabV2` fuzzy search, `ids_filter` Bloom filters, private R2 Worker backend, Zero-Worker Browser CDN client, SQLite/D1/DO FTS5, in-memory snapshots, hybrid keyword+vector RRF, columnar rollups, `BlobPack`, deployable `@edge-search/worker`, and the [198,646-doc VisaJobs benchmark harness](bench/visajobs/README.md). |
-| **[EdgeSearch Cloud](https://edgesearch.dev) (Managed)** | Commercial service built on `@edge-search/*` adding drop-in **Elasticsearch 8.15.0** (75/75 live differential tests) & **Algolia v1 REST** (InstantSearch UI) protocol layers, per-account **AES-256-GCM** encryption, Elasticsearch RBAC (DLS/FLS), parallel Rust `/_bulk` ingestion, hosted Remote MCP (`https://edgesearch.dev/mcp`), and flat `$0` Free / `$29/mo` Pro (30M queries, 50 GiB) hosting. |
+| Layer                                                    | What's Included                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`@edge-search/*` (MIT — this repo)**                   | Core search engine (`SearchIndex` contract), immutable **Format v2 `.eseg`** engine & offline CLI, `TypoVocabV2` fuzzy search, `ids_filter` Bloom filters, private R2 Worker backend, Zero-Worker Browser CDN client, SQLite/D1/DO FTS5, in-memory snapshots, hybrid keyword+vector RRF, columnar rollups, `BlobPack`, deployable `@edge-search/worker`, and the [198,646-doc VisaJobs benchmark harness](bench/visajobs/README.md). |
+| **[EdgeSearch Cloud](https://edgesearch.dev) (Managed)** | Commercial service built on `@edge-search/*` adding drop-in **Elasticsearch 8.15.0** (75/75 live differential tests) & **Algolia v1 REST** (InstantSearch UI) protocol layers, per-account **AES-256-GCM** encryption, Elasticsearch RBAC (DLS/FLS), parallel Rust `/_bulk` ingestion, hosted Remote MCP (`https://edgesearch.dev/mcp`), and flat `$0` Free / `$29/mo` Pro (30M queries, 50 GiB) hosting.                            |
 
 ## Why edge-search?
 
@@ -67,7 +67,12 @@ export default {
     });
     const q = new URL(req.url).searchParams.get('q') ?? '';
     return Response.json(
-      await jobs.search({ q, filters: { state: 'CA', salary_max: { gte: 120000 } }, facets: ['state'], highlight: true }),
+      await jobs.search({
+        q,
+        filters: { state: 'CA', salary_max: { gte: 120000 } },
+        facets: ['state'],
+        highlight: true,
+      }),
     );
   },
 };
@@ -76,12 +81,25 @@ export default {
 ```jsonc
 // SearchResult response
 {
-  "hits": [{ "id": "j-41", "score": 7.21, "doc": { "title": "Senior Data Engineer" }, "highlights": { "title": "Senior <mark>Data</mark> Engineer" } }],
+  "hits": [
+    {
+      "id": "j-41",
+      "score": 7.21,
+      "doc": { "title": "Senior Data Engineer" },
+      "highlights": { "title": "Senior <mark>Data</mark> Engineer" },
+    },
+  ],
   "facets": { "state": { "CA": 412, "NY": 301 } },
-  "total": 1874, "totalExact": true, "facetsExact": true,
-  "page": 1, "pages": 94, "limit": 20, "cursor": "c1.eyJr…",
-  "took": 3.4, "version": "1750",
-  "suggestion": "registered nurse"
+  "total": 1874,
+  "totalExact": true,
+  "facetsExact": true,
+  "page": 1,
+  "pages": 94,
+  "limit": 20,
+  "cursor": "c1.eyJr…",
+  "took": 3.4,
+  "version": "1750",
+  "suggestion": "registered nurse",
 }
 ```
 
@@ -104,16 +122,16 @@ const res = await jobs.search({ q: 'software engineer', filters: { state: 'CA' }
 
 ## Packages & Which Backend?
 
-| Package | Backend / Role | Sweet Spot | Typical Latency |
-| --- | --- | --- | --- |
-| [`@edge-search/segments`](packages/backend-segments) | **Format v2 `.eseg`** (Private R2 Worker) | 50k–100M+ docs, lowest TCO, private data | `2.4–5.5 ms` warm / `~230 ms` strict empty-isolate cold |
-| [`@edge-search/segments`](packages/backend-segments) | **Format v2 `.eseg`** (Zero-Worker CDN) | 50k–100M+ docs, public catalogs in browser | CDN PoP RTT (`95.16%` PoP hit rate) |
-| [`@edge-search/memory`](packages/backend-memory) | In-memory + versioned gzip snapshot in R2 | `≤ ~50k` docs (`≤ ~5 MB` gzipped) | `1–10 ms` after isolate load |
-| [`@edge-search/sqlite`](packages/backend-sqlite) | FTS5 on D1 / Durable Object SQLite / `node:sqlite` | `≤ 1–3M`/shard needing immediate writes | tens of ms (scales with rows read) |
-| [`@edge-search/sharded`](packages/backend-sharded) | Scatter-gather over N SQLite shards | 3M–100M docs on SQLite | slowest shard |
-| [`@edge-search/hybrid`](packages/hybrid) | Hybrid BM25 + vector search (RRF) | Vectorize, Workers AI, or custom embeddings | keyword + vector merge |
-| [`@edge-search/worker`](packages/worker) | Deployable search Worker + Queues ingest + cron | Turnkey Worker microservice | same as chosen backend |
-| [`@edge-search/core`](packages/core) | Types, analyzer, parser, filters, cursors, tests | Shared contract across all backends | — |
+| Package                                              | Backend / Role                                     | Sweet Spot                                  | Typical Latency                                         |
+| ---------------------------------------------------- | -------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------- |
+| [`@edge-search/segments`](packages/backend-segments) | **Format v2 `.eseg`** (Private R2 Worker)          | 50k–100M+ docs, lowest TCO, private data    | `2.4–5.5 ms` warm / `~230 ms` strict empty-isolate cold |
+| [`@edge-search/segments`](packages/backend-segments) | **Format v2 `.eseg`** (Zero-Worker CDN)            | 50k–100M+ docs, public catalogs in browser  | CDN PoP RTT (`95.16%` PoP hit rate)                     |
+| [`@edge-search/memory`](packages/backend-memory)     | In-memory + versioned gzip snapshot in R2          | `≤ ~50k` docs (`≤ ~5 MB` gzipped)           | `1–10 ms` after isolate load                            |
+| [`@edge-search/sqlite`](packages/backend-sqlite)     | FTS5 on D1 / Durable Object SQLite / `node:sqlite` | `≤ 1–3M`/shard needing immediate writes     | tens of ms (scales with rows read)                      |
+| [`@edge-search/sharded`](packages/backend-sharded)   | Scatter-gather over N SQLite shards                | 3M–100M docs on SQLite                      | slowest shard                                           |
+| [`@edge-search/hybrid`](packages/hybrid)             | Hybrid BM25 + vector search (RRF)                  | Vectorize, Workers AI, or custom embeddings | keyword + vector merge                                  |
+| [`@edge-search/worker`](packages/worker)             | Deployable search Worker + Queues ingest + cron    | Turnkey Worker microservice                 | same as chosen backend                                  |
+| [`@edge-search/core`](packages/core)                 | Types, analyzer, parser, filters, cursors, tests   | Shared contract across all backends         | —                                                       |
 
 `@edge-search/segments` also includes `computeRollups` / `computeMultiSegmentRollups` (columnar 1D/ND group-by & rolling time-window analytics with 0 DB ops) and `BlobPackWriter` / `BlobPackReader` (compressed content-addressed blob packs). See [docs/scaling.md](docs/scaling.md) and [docs/costs.md](docs/costs.md).
 
@@ -125,33 +143,33 @@ All measurements use the frozen SHA256-verified [VisaJobs.io](https://visajobs.i
 
 Measured on the same 198,646-doc VisaJobs corpus with EdgeSearch Cloud's Elasticsearch 8.15.0 layer built on Format v2 `.eseg` (full per-account AES-256-GCM encryption enabled; full methodology & where Elasticsearch wins at [edgesearch.dev/open-source/benchmarks](https://edgesearch.dev/open-source/benchmarks)):
 
-| Workload (198,646 real docs) | EdgeSearch (P50 Warm, AES-256) | Elasticsearch 8.15.0 (P50 Warm) | Advantage |
-| --- | ---: | ---: | ---: |
-| Typo-Tolerant Search (`fuzziness: AUTO`) | **3.68 ms** | 93.98 ms | **25.54× faster** |
-| Prefix Typeahead (`match_phrase_prefix`) | **2.87 ms** | 9.19 ms | **3.20× faster** |
-| Filtered BM25 + 2 Exact Terms Facets | **3.42 ms** | 10.13 ms | **2.96× faster** |
-| Geo-Radius 50 km + Distance Sort | **3.53 ms** | 8.20 ms | **2.32× faster** |
-| Full Host Server RSS (198K real docs) | **248.5 MiB** | 2,626.6 MiB | **10.6× less RAM** |
-| Rust `/_bulk` Engine (Local Multi-Core)* | **556,134 /s** | 72,827 /s | **7.64× faster** |
+| Workload (198,646 real docs)             | EdgeSearch (P50 Warm, AES-256) | Elasticsearch 8.15.0 (P50 Warm) |          Advantage |
+| ---------------------------------------- | -----------------------------: | ------------------------------: | -----------------: |
+| Typo-Tolerant Search (`fuzziness: AUTO`) |                    **3.68 ms** |                        93.98 ms |  **25.54× faster** |
+| Prefix Typeahead (`match_phrase_prefix`) |                    **2.87 ms** |                         9.19 ms |   **3.20× faster** |
+| Filtered BM25 + 2 Exact Terms Facets     |                    **3.42 ms** |                        10.13 ms |   **2.96× faster** |
+| Geo-Radius 50 km + Distance Sort         |                    **3.53 ms** |                         8.20 ms |   **2.32× faster** |
+| Full Host Server RSS (198K real docs)    |                  **248.5 MiB** |                     2,626.6 MiB | **10.6× less RAM** |
+| Rust `/_bulk` Engine (Local Multi-Core)* |                 **556,134 /s** |                       72,827 /s |   **7.64× faster** |
 
-*NDCG@10 vs. ES 8.15: **0.993** · Exact Total & Facet Error: **0.0%** · Edge Isolate Peak: **86.8 MiB**. \*Managed Cloud `/_bulk` ingestion runs at 8.3K–100K+ docs/s depending on plan.*
+_NDCG@10 vs. ES 8.15: **0.993** · Exact Total & Facet Error: **0.0%** · Edge Isolate Peak: **86.8 MiB**. \*Managed Cloud `/_bulk` ingestion runs at 8.3K–100K+ docs/s depending on plan._
 
 ### MIT Backends: Format v2 `.eseg` vs. 2-Shard D1 SQLite (Zero Free-Tier Cost Model)
 
-| Metric (198,646 real docs) | `sqlite` 2-shard D1 | **`segments` v2 (Private R2 Worker)** | **`segments` v2 (Zero-Worker CDN)** |
-| --- | --- | --- | --- |
-| Storage | 176.5 MB (888 B/doc) | **40.9 MB (206 B/doc)** | **40.9 MB (206 B/doc)** |
-| Full index build (wall / CPU) | 120.5 s / 28.8 s | **8.4 s / 10.8 s** | **8.4 s / 10.8 s** |
-| Zipf(0.9) local wall p50 / p95 | 10.5 / 24.5 ms | **2.36 / 7.15 ms** | browser-side (`95.16%` PoP hit) |
-| Zipf(0.9) CF-calibrated wall p50 / p95 | 22.5 / 37.5 ms | **5.49 / 53.24 ms** | CDN PoP RTT only |
-| Strict Cold CF-calibrated wall p50 / p95¹ | 19.5 / 39.5 ms | **231.6 / 249.8 ms** | CDN PoP fill |
-| Brute-force ref NDCG@10 · Sort Exact · Filter Viol. | 0.750 · 100% · 0 | **0.993 · 100% · 0** | **0.993 · 100% · 0** |
-| Exact-ref Total / Facet MAPE | 7.3% / 11.9% | **0.0% / 0.0% (exact)** | **0.0% / 0.0% (exact)** |
-| Incremental churn (1.5k upserts + 500 deletes) | ~8,010 D1 rows wr | **3 R2 Class A** (`2,670×` fewer ops) | **3 R2 Class A** (`2,670×` fewer ops) |
-| Peak memory (`--max-old-space-size=96`) | — | **86.8 MiB isolate peak** | **6.13 MiB browser RAM** |
-| List cost @ 10M q/mo (1.14M-doc scale, no free tier) | $11.49 / 1M | **$0.397 / 1M** (`29×` cheaper) | **$0.0066–$0.041 / 1M** (CDN-cached R2) |
-| List cost @ 100M q/mo (1.14M-doc scale, no free tier) | ~$10.40 / 1M | **$0.389 / 1M** (`27×` cheaper) | **$0.0007–$0.0041 / 1M** (CDN-cached R2) |
-| Workers Paid ($5/mo plan allowances) | overages at scale | **$0 overage** (≤ 5M q/mo) | **$0 overage** (10M–100M q/mo) |
+| Metric (198,646 real docs)                            | `sqlite` 2-shard D1  | **`segments` v2 (Private R2 Worker)** | **`segments` v2 (Zero-Worker CDN)**      |
+| ----------------------------------------------------- | -------------------- | ------------------------------------- | ---------------------------------------- |
+| Storage                                               | 176.5 MB (888 B/doc) | **40.9 MB (206 B/doc)**               | **40.9 MB (206 B/doc)**                  |
+| Full index build (wall / CPU)                         | 120.5 s / 28.8 s     | **8.4 s / 10.8 s**                    | **8.4 s / 10.8 s**                       |
+| Zipf(0.9) local wall p50 / p95                        | 10.5 / 24.5 ms       | **2.36 / 7.15 ms**                    | browser-side (`95.16%` PoP hit)          |
+| Zipf(0.9) CF-calibrated wall p50 / p95                | 22.5 / 37.5 ms       | **5.49 / 53.24 ms**                   | CDN PoP RTT only                         |
+| Strict Cold CF-calibrated wall p50 / p95¹             | 19.5 / 39.5 ms       | **231.6 / 249.8 ms**                  | CDN PoP fill                             |
+| Brute-force ref NDCG@10 · Sort Exact · Filter Viol.   | 0.750 · 100% · 0     | **0.993 · 100% · 0**                  | **0.993 · 100% · 0**                     |
+| Exact-ref Total / Facet MAPE                          | 7.3% / 11.9%         | **0.0% / 0.0% (exact)**               | **0.0% / 0.0% (exact)**                  |
+| Incremental churn (1.5k upserts + 500 deletes)        | ~8,010 D1 rows wr    | **3 R2 Class A** (`2,670×` fewer ops) | **3 R2 Class A** (`2,670×` fewer ops)    |
+| Peak memory (`--max-old-space-size=96`)               | —                    | **86.8 MiB isolate peak**             | **6.13 MiB browser RAM**                 |
+| List cost @ 10M q/mo (1.14M-doc scale, no free tier)  | $11.49 / 1M          | **$0.397 / 1M** (`29×` cheaper)       | **$0.0066–$0.041 / 1M** (CDN-cached R2)  |
+| List cost @ 100M q/mo (1.14M-doc scale, no free tier) | ~$10.40 / 1M         | **$0.389 / 1M** (`27×` cheaper)       | **$0.0007–$0.0041 / 1M** (CDN-cached R2) |
+| Workers Paid ($5/mo plan allowances)                  | overages at scale    | **$0 overage** (≤ 5M q/mo)            | **$0 overage** (10M–100M q/mo)           |
 
 > ¹ **Cold latency note:** `231.6 ms` is a **strict cold start** on a brand-new empty Worker isolate (fetching manifest + dictionary + postings across multiple R2 range reads). Once an isolate is warm and only a rarely touched segment misses cache, a cold R2 byte-range read takes **~30–120 ms**. For legacy `segments` v1 and synthetic D1 SQLite scaling tables, see [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -197,12 +215,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [Releasing & internal consumers](docs
 
 edge-search reuses proven open-source work instead of re-implementing it (details and licence texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)):
 
-| What | From | Licence | How |
-| --- | --- | --- | --- |
-| typo candidates, memory backend | [MiniSearch](https://github.com/lucaong/minisearch) `fuzzySearch` | MIT | adapted (`core/src/fuzzy.ts`): runs over a sorted array, swaps = 1 edit |
-| typo candidates, sqlite backend | [SymSpell](https://github.com/wolfgarbe/SymSpell) symmetric deletes | MIT | algorithm (delete keys in a table) |
-| Porter stemming (`stemming: 'porter'`) | [stemmer](https://github.com/words/stemmer) | MIT | dependency |
-| document → shard hash | [cyrb53](https://github.com/bryc/code/blob/master/jshash/experimental/cyrb53.js) | public domain / MIT | copied (`core/src/hash.ts`) |
+| What                                   | From                                                                             | Licence             | How                                                                     |
+| -------------------------------------- | -------------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------- |
+| typo candidates, memory backend        | [MiniSearch](https://github.com/lucaong/minisearch) `fuzzySearch`                | MIT                 | adapted (`core/src/fuzzy.ts`): runs over a sorted array, swaps = 1 edit |
+| typo candidates, sqlite backend        | [SymSpell](https://github.com/wolfgarbe/SymSpell) symmetric deletes              | MIT                 | algorithm (delete keys in a table)                                      |
+| Porter stemming (`stemming: 'porter'`) | [stemmer](https://github.com/words/stemmer)                                      | MIT                 | dependency                                                              |
+| document → shard hash                  | [cyrb53](https://github.com/bryc/code/blob/master/jshash/experimental/cyrb53.js) | public domain / MIT | copied (`core/src/hash.ts`)                                             |
 
 Evaluated and not used: MiniSearch's `SearchableMap` as a dependency (a radix tree: +15 MB per 50k terms, no swaps), mnemonist's SymSpell (≈ 185 MB in memory at 50k terms) and BK-tree (3× slower than a scan), fastest-levenshtein (no swaps), Snowball stemmers (≈ 330 KB), larger stop-word lists (no relevance change). Numbers in [architecture.md](docs/architecture.md#typo-candidates).
 

@@ -302,15 +302,22 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
     this.updateCachedManifest(m);
   }
 
-  /** Merges segments according to tiered compaction policy (or `forceAll: true` into 1 clean base segment). */
+  /**
+   * Merges segments according to tiered compaction policy (or `forceAll: true` into 1 clean base segment).
+   * Pass `maxSteps > 1` (and optional `maxWallMs`) to drain multiple compaction groups in one call.
+   */
   async compact(
     opts: {
       forceAll?: boolean;
       segmentIds?: readonly string[];
       policy?: CompactionPolicyV2;
       inlineDocs?: boolean;
+      /** Max compaction steps to run in this call (default 1; ignored for `forceAll` / `segmentIds`). */
+      maxSteps?: number;
+      /** Soft wall-clock budget in ms when `maxSteps > 1` (stops starting new steps once reached). */
+      maxWallMs?: number;
     } = {},
-  ): Promise<CompactV2Result> {
+  ): Promise<CompactV2Result & { steps?: number }> {
     this.assertWritable();
     const cOpts: CompactV2Options = {
       schema: this.resolved,
@@ -328,9 +335,32 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
       compress: this.o.compress,
       idFilterBitsPerId: this.o.idFilterBitsPerId,
     };
-    const r = await compactV2(cOpts);
-    this.updateCachedManifest(r.manifest);
-    return r;
+    const maxSteps = opts.forceAll || opts.segmentIds?.length ? 1 : Math.max(1, Math.floor(opts.maxSteps ?? 1));
+    if (maxSteps <= 1) {
+      const r = await compactV2(cOpts);
+      this.updateCachedManifest(r.manifest);
+      return r;
+    }
+    const deadline = opts.maxWallMs ? Date.now() + opts.maxWallMs : Infinity;
+    const removed: string[] = [];
+    let last: CompactV2Result | null = null;
+    let steps = 0;
+    for (; steps < maxSteps; steps++) {
+      if (steps > 0 && Date.now() >= deadline) break;
+      const r = await compactV2(cOpts);
+      this.updateCachedManifest(r.manifest);
+      last = r;
+      if (!r.compacted) break;
+      removed.push(...r.removedSegmentIds);
+    }
+    const manifest = last ? last.manifest : await this.manifest(true);
+    return {
+      compacted: removed.length > 0,
+      manifest,
+      segment: last?.segment ?? null,
+      removedSegmentIds: removed,
+      steps,
+    };
   }
 
   /** Deletes unreferenced old segment files under `<prefix>/seg/`. */

@@ -698,4 +698,89 @@ describe('appendDeltaV2, tombstones, compactV2, gcV2 & clearIndexV2', () => {
     expect(res.segment!.stampMin).toBe(0);
     expect(res.segment!.stampMax).toBe(129_999);
   }, 30_000);
+
+  it('planCompactionV2 greedily packs up to maxMergeSegments and drains interleaved small tiers while respecting maxSegmentDocs', async () => {
+    const mkSeg = (id: string, docs: number, deleted = 0) => ({
+      id,
+      docs,
+      deleted,
+      esegSize: 1000,
+      docsSize: 0,
+      inlineDocs: true,
+      hotHeaderLen: 500,
+      stampMin: 0,
+      stampMax: docs,
+      dense: false,
+      primarySort: [{ field: 'price', dir: 'desc' as const }],
+      secondaryOrders: [],
+      created: Date.now(),
+    });
+
+    // 1. 70 tiny Tier-0 segments + 1 huge base (500k docs) -> packs into 64 + 6 (not 4!), never touches base
+    const segs1 = [
+      ...Array.from({ length: 70 }, (_, i) => mkSeg(`d${70 - i}`, 10)),
+      mkSeg('base', 500_000, 150_000), // >25% deleted, but live=350k > cap=100k -> must NOT be scheduled
+    ];
+    const plan1 = planCompactionV2(
+      {
+        format: 2,
+        name: 'x',
+        fingerprint: 'fp',
+        generation: 1,
+        nextStamp: 1,
+        nextSegment: 100,
+        docs: 350_700,
+        segments: segs1,
+        updated: 0,
+      },
+      { mergeFactor: 4, maxMergeSegments: 64, maxSegmentDocs: 100_000 },
+    );
+    expect(plan1.length).toBe(2);
+    expect(plan1[0]!.length).toBe(64);
+    expect(plan1[1]!.length).toBe(6);
+    expect(plan1.flat()).not.toContain('base');
+
+    // 2. Interleaved small Tier-0 and Tier-1 segments (no single-tier run >= 4, but 6 contiguous small segments <= cap)
+    const segs2 = [
+      mkSeg('d6', 20),
+      mkSeg('d5', 5_000),
+      mkSeg('d4', 30),
+      mkSeg('d3', 6_000),
+      mkSeg('d2', 15),
+      mkSeg('d1', 4_500),
+      mkSeg('base', 500_000),
+    ];
+    const plan2 = planCompactionV2(
+      {
+        format: 2,
+        name: 'x',
+        fingerprint: 'fp',
+        generation: 1,
+        nextStamp: 1,
+        nextSegment: 10,
+        docs: 515_565,
+        segments: segs2,
+        updated: 0,
+      },
+      { mergeFactor: 4, maxMergeSegments: 64, maxSegmentDocs: 100_000 },
+    );
+    expect(plan2).toEqual([['d1', 'd2', 'd3', 'd4', 'd5', 'd6']]);
+  });
+
+  it('SegmentsV2Index.compact({ maxSteps }) drains accumulated delta segments in one call', async () => {
+    const { SegmentsV2Index } = await import('../src/v2/index.js');
+    const store = memoryStoreV2();
+    const idx = new SegmentsV2Index({ store, name: 'drain', schema: resolved.source, prefix: 'drain' });
+    // Create 12 tiny delta segments
+    for (let i = 0; i < 12; i++) {
+      await idx.upsert([makeItem(i * 2), makeItem(i * 2 + 1)]);
+    }
+    expect((await idx.manifest(true)).segments.length).toBe(12);
+
+    const res = await idx.compact({ maxSteps: 10, policy: { mergeFactor: 4, maxMergeSegments: 4 } });
+    expect(res.compacted).toBe(true);
+    expect(res.manifest.segments.length).toBe(3); // 12 -> 9 -> 6 -> 3 (< mergeFactor 4)
+    expect(res.manifest.docs).toBe(24);
+    expect(res.steps ?? 0).toBeGreaterThanOrEqual(3);
+  });
 });
