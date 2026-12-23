@@ -1219,8 +1219,10 @@ export async function appendDeltaV2(opts: AppendDeltaV2Options): Promise<AppendD
 // ---- Compaction (Tiered Merge & Tombstone Stripping) -------------------------------------------------------
 
 export interface CompactionPolicyV2 {
-  /** Number of same-tier segments before triggering a merge (default 4). */
+  /** Minimum same-tier segments before triggering a merge (default 4). */
   mergeFactor?: number;
+  /** Maximum segments merged in a single compaction step (default 64, >= mergeFactor). */
+  maxMergeSegments?: number;
   /** Rewrite a segment when `deleted / docs > deleteRatio` (default 0.25). */
   deleteRatio?: number;
   /** Max live docs in a single compacted output segment (default 16,000,000). */
@@ -1228,11 +1230,13 @@ export interface CompactionPolicyV2 {
 }
 
 /**
- * Computes segment ID groups to compact under a tiered policy (same-tier merges + high-tombstone rewrites).
- * Returns groups ordered oldest-first within each group.
+ * Computes segment ID groups to compact under a tiered policy (same-tier merges, adjacent low-tier consolidation
+ * when small segments span tiers, and high-tombstone rewrites). Every group is a contiguous slice in manifest order
+ * (returned oldest-first) so newer-segment override semantics are never inverted.
  */
 export function planCompactionV2(manifest: InlineManifestV2, policy: CompactionPolicyV2 = {}): string[][] {
   const f = Math.max(2, policy.mergeFactor ?? 4);
+  const maxSegs = Math.max(f, policy.maxMergeSegments ?? 64);
   const ratio = policy.deleteRatio ?? 0.25;
   const cap = policy.maxSegmentDocs ?? 16_000_000;
 
@@ -1242,6 +1246,28 @@ export function planCompactionV2(manifest: InlineManifestV2, policy: CompactionP
   const tierOf = (s: SegmentManifestEntryV2) =>
     Math.max(0, Math.floor(Math.log(Math.max(1, liveOf(s)) / 1000) / Math.log(f)));
 
+  /** Greedily packs a contiguous run `[start, end]` into chunks of <= `maxSegs` segments and <= `cap` live docs. */
+  const packRun = (start: number, end: number, out: string[][]): void => {
+    let k = start;
+    while (end - k + 1 >= f) {
+      let count = 0;
+      let totalLive = 0;
+      while (k + count <= end && count < maxSegs) {
+        const nextLive = liveOf(oldest[k + count]!);
+        if (count > 0 && totalLive + nextLive > cap) break;
+        if (count === 0 && nextLive > cap) break;
+        totalLive += nextLive;
+        count++;
+      }
+      if (count >= 2) {
+        out.push(oldest.slice(k, k + count).map((s) => s.id));
+        k += count;
+      } else {
+        k++;
+      }
+    }
+  };
+
   const groups: string[][] = [];
   let i = 0;
   while (i < oldest.length) {
@@ -1249,18 +1275,32 @@ export function planCompactionV2(manifest: InlineManifestV2, policy: CompactionP
     const t = tierOf(oldest[i]!);
     while (j + 1 < oldest.length && tierOf(oldest[j + 1]!) === t) j++;
     if (j - i + 1 >= f) {
-      const slice = oldest.slice(i, i + f);
-      const totalLive = slice.reduce((sum, s) => sum + liveOf(s), 0);
-      if (totalLive <= cap) {
-        groups.push(slice.map((s) => s.id));
-      }
+      packRun(i, j, groups);
     }
     i = j + 1;
   }
 
-  // Also compact individual segments with excessive tombstones.
+  // Fallback: if small segments are interleaved across low tiers (e.g. Tier-0 and Tier-1) so no single-tier run
+  // reached `f`, pack contiguous runs of segments that each fit inside `cap`.
+  if (groups.length === 0) {
+    let p = 0;
+    while (p < oldest.length) {
+      if (liveOf(oldest[p]!) > cap) {
+        p++;
+        continue;
+      }
+      let q = p;
+      while (q + 1 < oldest.length && liveOf(oldest[q + 1]!) <= cap) q++;
+      if (q - p + 1 >= f) {
+        packRun(p, q, groups);
+      }
+      p = q + 1;
+    }
+  }
+
+  // Also compact individual segments with excessive tombstones (respecting `cap` so memory-bounded callers don't OOM).
   for (const s of oldest) {
-    if (s.docs > 0 && s.deleted / s.docs > ratio && !groups.some((g) => g.includes(s.id))) {
+    if (s.docs > 0 && liveOf(s) <= cap && s.deleted / s.docs > ratio && !groups.some((g) => g.includes(s.id))) {
       groups.push([s.id]);
     }
   }

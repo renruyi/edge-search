@@ -51,6 +51,8 @@ export interface SegmentsV2WorkerTuning {
   minPrefixLength?: number;
   inlineDocsMaxDocs?: number;
   inlineTombstoneMaxBytes?: number;
+  /** Max live docs in a single Worker-side compaction output segment (default 100,000). */
+  maxMergeDocs?: number;
 }
 
 /** Explicit Format v2 segments config accepted by `openConfigured`. */
@@ -407,8 +409,12 @@ function openSegmentsV2(
       return (await index.stats()) as unknown as Record<string, unknown>;
     },
     async maintain() {
-      const compacted = await index.compact();
-      return { ...compacted, gc: await index.gc() };
+      const compacted = await index.compact({
+        maxSteps: 16,
+        maxWallMs: 25_000,
+        policy: { maxSegmentDocs: o.maxMergeDocs ?? 100_000 },
+      });
+      return { ...compacted, gc: await index.gc({ minAgeMs: 60_000 }) };
     },
     async *exportPages() {
       let from = 0;
