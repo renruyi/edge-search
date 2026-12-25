@@ -964,10 +964,32 @@ export async function executeSearchV2<D extends Doc>(
   await lookupTermsBatch(segs, firstWave, pages, opts.cache?.dictLeaves, dictEntries, globalDf, wave2Extra);
 
   // Prefix & Typo expansion (prefix leaves already prefetched in Wave 2 -> 0 extra waves!)
+  // Multi-word typo candidate dict lookups are batched into ONE parallel wave instead of 1 wave per typo word.
   const corrections = new Map<string, string>();
   const prefixes: string[] = [];
   const reached = new Set<string>();
-  const textClauseSpecs: Array<{ qt: number; terms: Array<[string, number]> }> = [];
+  const pendingTerms: Array<{
+    qt: number;
+    t: string;
+    out: Map<string, number>;
+    typoCands?: Array<{ term: string; edits: number; df: number; same: boolean }>;
+  }> = [];
+
+  // Pre-warm any external (non-Hot-Header) typo vocab sections in 1 parallel wave if any query word needs fuzzy fallback.
+  let externalTypoPrefetched = false;
+  const ensureAllTypoVocabs = async (): Promise<void> => {
+    if (externalTypoPrefetched) return;
+    externalTypoPrefetched = true;
+    const missingTypoRanges: ByteRange[] = [];
+    for (const seg of segs) {
+      if (seg.getTypoVocabSync()) continue;
+      const sec = seg.sections.get(SEC_TYPO);
+      if (sec && sec.length > 0 && !pages.tryGet(seg.esegKey, sec.offset, sec.length)) {
+        missingTypoRanges.push({ key: seg.esegKey, offset: sec.offset, length: sec.length });
+      }
+    }
+    if (missingTypoRanges.length > 0) await pages.prefetchMany(missingTypoRanges);
+  };
 
   for (let qi = 0; qi < parsed.include.length; qi++) {
     const qt = parsed.include[qi]!;
@@ -1020,7 +1042,9 @@ export async function executeSearchV2<D extends Doc>(
 
       // Synchronous binary typo lookup via SymSpell / char-mask buckets (0 extra RTTs when typo vocab is in Hot Header!)
       const budget = fuzzy && !qt.phrase ? typoBudget(t.length) : 0;
+      let typoCands: Array<{ term: string; edits: number; df: number; same: boolean }> | undefined;
       if (budget > 0 && !globalDf.get(t) && completions === 0) {
+        await ensureAllTypoVocabs();
         const agg = new Map<string, { edits: number; df: number }>();
         for (const seg of segs) {
           const tv = seg.getTypoVocabSync() ?? (await seg.ensureTypoVocab(pages));
@@ -1043,23 +1067,36 @@ export async function executeSearchV2<D extends Doc>(
             (a, b) => a.edits - b.edits || Number(b.same) - Number(a.same) || b.df - a.df || (a.term < b.term ? -1 : 1),
           )
           .slice(0, MAX_TYPO_CANDIDATES);
-        if (cands.length > 0) {
-          await lookupTermsBatch(
-            segs,
-            cands.map((c) => c.term),
-            pages,
-            opts.cache?.dictLeaves,
-            dictEntries,
-            globalDf,
-          );
-          for (const c of cands) if (globalDf.get(c.term)) put(c.term, typoWeight(c.edits));
-          if (cands[0] && globalDf.get(cands[0].term)) corrections.set(t, cands[0].term);
-        }
+        if (cands.length > 0) typoCands = cands;
       }
 
-      for (const x of out.keys()) reached.add(x);
-      textClauseSpecs.push({ qt: qi, terms: [...out] });
+      pendingTerms.push({ qt: qi, t, out, typoCands });
     }
+  }
+
+  // Batch dict-leaf lookups for ALL typo candidates across all query terms in ONE parallel wave!
+  const allTypoCandidateTerms: string[] = [];
+  for (const pt of pendingTerms) {
+    if (pt.typoCands) for (const c of pt.typoCands) allTypoCandidateTerms.push(c.term);
+  }
+  if (allTypoCandidateTerms.length > 0) {
+    await lookupTermsBatch(segs, allTypoCandidateTerms, pages, opts.cache?.dictLeaves, dictEntries, globalDf);
+  }
+
+  const textClauseSpecs: Array<{ qt: number; terms: Array<[string, number]> }> = [];
+  for (const pt of pendingTerms) {
+    if (pt.typoCands) {
+      for (const c of pt.typoCands) {
+        if (globalDf.get(c.term)) {
+          pt.out.set(c.term, Math.max(pt.out.get(c.term) ?? 0, typoWeight(c.edits)));
+        }
+      }
+      if (pt.typoCands[0] && globalDf.get(pt.typoCands[0].term)) {
+        corrections.set(pt.t, pt.typoCands[0].term);
+      }
+    }
+    for (const x of pt.out.keys()) reached.add(x);
+    textClauseSpecs.push({ qt: pt.qt, terms: [...pt.out] });
   }
 
   // ---- PHASE 2: Postings Prefetch (Wave 3) -> 100% Synchronous Kernel ----------------------------------------
