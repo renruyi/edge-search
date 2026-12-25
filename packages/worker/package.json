@@ -1,6 +1,6 @@
 {
   "name": "@edge-search/worker",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A ready-to-deploy Cloudflare Worker for edge-search: HTTP API, service-binding RPC, auth, Durable Object shards, R2 ingestion and backups.",
   "license": "MIT",
   "type": "module",

@@ -347,13 +347,13 @@ export async function loadSegmentsV2(
   }
 
   if (missing.length > 0) {
-    await pages.prefetchMany(
+    const bufs = await pages.readHotRanges(
       missing.map((m) => ({ key: m.key, offset: 0, length: m.entry.hotHeaderLen })),
       true,
     );
-    for (const m of missing) {
-      const buf = pages.tryGet(m.key, 0, m.entry.hotHeaderLen) ?? (await pages.read(m.key, 0, m.entry.hotHeaderLen));
-      const hot = unpackHotHeader(buf);
+    for (let i = 0; i < missing.length; i++) {
+      const m = missing[i]!;
+      const hot = unpackHotHeader(bufs[i]!);
       const parsed = new ParsedSegmentV2(m.entry, prefix, hot);
       cache?.segments.set(`${prefix}|${m.entry.id}`, parsed);
       results[m.idx] = parsed;
@@ -841,6 +841,65 @@ export async function executeSearchV2<D extends Doc>(
   const geoCover = near ? coverCells(near) : null;
   if (geoCover) for (const c of geoCover) firstWave.push(geoTermV2(c));
 
+  // Speculative Wave-1 typo prefetch (0 extra cost on exact words; eliminates an entire WAN round-trip wave on typos!):
+  // If every segment already has its Hot Header TypoVocabV2 in RAM and a query word has no exact match in any vocab,
+  // pre-compute its typo candidates synchronously (<0.2 ms) and batch them straight into Wave 1.
+  const speculativeTypoCands = new Map<string, Array<{ term: string; edits: number; df: number; same: boolean }>>();
+  if (fuzzy && parsed.include.length > 0 && segs.length > 0) {
+    const syncVocabs: TypoVocabV2[] = [];
+    let allHotTypo = true;
+    for (const seg of segs) {
+      const tv = seg.getTypoVocabSync();
+      if (tv) {
+        syncVocabs.push(tv);
+      } else if (seg.sections.has(SEC_TYPO) && (seg.sections.get(SEC_TYPO)?.length ?? 0) > 0) {
+        allHotTypo = false;
+        break;
+      }
+    }
+    if (allHotTypo && syncVocabs.length > 0) {
+      for (const qt of parsed.include) {
+        if (qt.phrase) continue;
+        for (const t of qt.terms) {
+          if (typoBudget(t.length) <= 0 || speculativeTypoCands.has(t)) continue;
+          let exactInVocab = false;
+          for (const tv of syncVocabs) {
+            if (tv.hasExact(t)) {
+              exactInVocab = true;
+              break;
+            }
+          }
+          if (exactInVocab) continue;
+          const agg = new Map<string, { edits: number; df: number }>();
+          for (const tv of syncVocabs) {
+            for (const c of tv.candidates(t, { firstLetter: true, maxCandidates: MAX_TYPO_CANDIDATES * 2 })) {
+              const cur = agg.get(c.term);
+              if (cur) cur.df += c.df;
+              else agg.set(c.term, { edits: c.edits, df: c.df });
+            }
+          }
+          const allowCross = t.length >= FIRST_LETTER_MIN_LENGTH;
+          let sameBest = Infinity;
+          for (const [term, v] of agg) {
+            if (term[0] === t[0] && v.edits < sameBest) sameBest = v.edits;
+          }
+          const cands = [...agg.entries()]
+            .map(([term, v]) => ({ term, edits: v.edits, df: v.df, same: term[0] === t[0] }))
+            .filter((c) => c.same || (allowCross && c.edits <= sameBest))
+            .sort(
+              (a, b) =>
+                a.edits - b.edits || Number(b.same) - Number(a.same) || b.df - a.df || (a.term < b.term ? -1 : 1),
+            )
+            .slice(0, MAX_TYPO_CANDIDATES);
+          if (cands.length > 0) {
+            speculativeTypoCands.set(t, cands);
+            for (const c of cands) firstWave.push(c.term);
+          }
+        }
+      }
+    }
+  }
+
   // Pre-compute required column, permutation, external tombstone, and prefix-leaf byte ranges right after Wave 1
   // so Wave 2 coalesces dict_leaves + prefix_leaves + ALL needed columns in ONE single parallel prefetch wave!
   const ranges = filters.filter((f): f is RangeFilter => f.op === 'range');
@@ -1044,30 +1103,36 @@ export async function executeSearchV2<D extends Doc>(
       const budget = fuzzy && !qt.phrase ? typoBudget(t.length) : 0;
       let typoCands: Array<{ term: string; edits: number; df: number; same: boolean }> | undefined;
       if (budget > 0 && !globalDf.get(t) && completions === 0) {
-        await ensureAllTypoVocabs();
-        const agg = new Map<string, { edits: number; df: number }>();
-        for (const seg of segs) {
-          const tv = seg.getTypoVocabSync() ?? (await seg.ensureTypoVocab(pages));
-          if (!tv) continue;
-          for (const c of tv.candidates(t, { firstLetter: true, maxCandidates: MAX_TYPO_CANDIDATES * 2 })) {
-            const cur = agg.get(c.term);
-            if (cur) cur.df += c.df;
-            else agg.set(c.term, { edits: c.edits, df: c.df });
+        const precomputed = speculativeTypoCands.get(t);
+        if (precomputed) {
+          typoCands = precomputed;
+        } else {
+          await ensureAllTypoVocabs();
+          const agg = new Map<string, { edits: number; df: number }>();
+          for (const seg of segs) {
+            const tv = seg.getTypoVocabSync() ?? (await seg.ensureTypoVocab(pages));
+            if (!tv) continue;
+            for (const c of tv.candidates(t, { firstLetter: true, maxCandidates: MAX_TYPO_CANDIDATES * 2 })) {
+              const cur = agg.get(c.term);
+              if (cur) cur.df += c.df;
+              else agg.set(c.term, { edits: c.edits, df: c.df });
+            }
           }
+          const allowCross = t.length >= FIRST_LETTER_MIN_LENGTH;
+          let sameBest = Infinity;
+          for (const [term, v] of agg) {
+            if (term[0] === t[0] && v.edits < sameBest) sameBest = v.edits;
+          }
+          const cands = [...agg.entries()]
+            .map(([term, v]) => ({ term, edits: v.edits, df: v.df, same: term[0] === t[0] }))
+            .filter((c) => c.same || (allowCross && c.edits <= sameBest))
+            .sort(
+              (a, b) =>
+                a.edits - b.edits || Number(b.same) - Number(a.same) || b.df - a.df || (a.term < b.term ? -1 : 1),
+            )
+            .slice(0, MAX_TYPO_CANDIDATES);
+          if (cands.length > 0) typoCands = cands;
         }
-        const allowCross = t.length >= FIRST_LETTER_MIN_LENGTH;
-        let sameBest = Infinity;
-        for (const [term, v] of agg) {
-          if (term[0] === t[0] && v.edits < sameBest) sameBest = v.edits;
-        }
-        const cands = [...agg.entries()]
-          .map(([term, v]) => ({ term, edits: v.edits, df: v.df, same: term[0] === t[0] }))
-          .filter((c) => c.same || (allowCross && c.edits <= sameBest))
-          .sort(
-            (a, b) => a.edits - b.edits || Number(b.same) - Number(a.same) || b.df - a.df || (a.term < b.term ? -1 : 1),
-          )
-          .slice(0, MAX_TYPO_CANDIDATES);
-        if (cands.length > 0) typoCands = cands;
       }
 
       pendingTerms.push({ qt: qi, t, out, typoCands });

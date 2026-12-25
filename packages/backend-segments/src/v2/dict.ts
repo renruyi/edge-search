@@ -737,6 +737,21 @@ export class TypoVocabV2 {
     this.masksByBucket = masksByBucket;
   }
 
+  /** O(log n) exact membership check on the sorted vocabulary (0 allocations). */
+  hasExact(word: string): boolean {
+    const terms = this.terms;
+    let lo = 0;
+    let hi = terms.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const t = terms[mid]!;
+      if (t === word) return true;
+      if (t < word) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return false;
+  }
+
   /**
    * Finds ranked typo candidates for `word`, matching edge-search's exact correction rules:
    * - budget: 1 edit for len 4..7, 2 edits for len >= 8, 0 for len < 4
@@ -765,10 +780,10 @@ export class TypoVocabV2 {
         const idx = idxMap.get(v);
         if (idx !== undefined) raw.push([idx, d]);
       }
-    } else if (budget === 1 && n >= 2048 && (this.sym1 !== null || ++this.sym1Lookups >= 2)) {
+    } else if (budget === 1 && n >= 4096 && (this.sym1 !== null || ++this.sym1Lookups >= 64)) {
       if (!this.sym1) this.sym1 = buildSymSpellTable(this.terms, 7, 1);
       this.probeSymSpell(this.sym1, word, 1, raw);
-    } else if (budget === 2 && word.length >= 8 && n >= 4096 && (this.sym2 !== null || ++this.sym2Lookups >= 2)) {
+    } else if (budget === 2 && word.length >= 8 && n >= 8192 && (this.sym2 !== null || ++this.sym2Lookups >= 64)) {
       if (!this.sym2) this.sym2 = buildSymSpellTable(this.terms, 6, 2);
       this.probeSymSpell(this.sym2, word, 2, raw);
     } else {

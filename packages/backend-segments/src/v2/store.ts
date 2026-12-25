@@ -1795,6 +1795,76 @@ export class PageReaderV2 {
     return out;
   }
 
+  /**
+   * Reads large contiguous metadata ranges (e.g. segment Hot Headers `[0, hotHeaderLen)`) using ONE single
+   * Cache API (`caches.default`) entry per range instead of slicing each range into N separate page-sized IPC calls.
+   * On Cache API miss, falls back cleanly to aligned `prefetchMany` so backing store/CDN chunk alignment is preserved.
+   */
+  async readHotRanges(ranges: readonly ByteRange[], pinned = true): Promise<Uint8Array[]> {
+    if (ranges.length === 0) return [];
+    const out: Array<Uint8Array | null> = new Array(ranges.length).fill(null);
+    const needCacheCheck: number[] = [];
+
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i]!;
+      if (r.length === 0) {
+        out[i] = EMPTY_BYTES;
+        continue;
+      }
+      const resident = this.tryGet(r.key, r.offset, r.length);
+      if (resident) {
+        out[i] = resident;
+      } else {
+        needCacheCheck.push(i);
+      }
+    }
+
+    if (needCacheCheck.length === 0) return out as Uint8Array[];
+
+    const needStore: number[] = [];
+    if (this.o.cache) {
+      const hits = await Promise.all(
+        needCacheCheck.map(async (idx) => {
+          const r = ranges[idx]!;
+          try {
+            const resp = await this.o.cache!.match(this.exactCacheUrl(r.key, r.offset, r.length));
+            return resp ? new Uint8Array(await resp.arrayBuffer()) : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      for (let k = 0; k < needCacheCheck.length; k++) {
+        const idx = needCacheCheck[k]!;
+        const buf = hits[k];
+        const r = ranges[idx]!;
+        if (buf && buf.byteLength >= r.length) {
+          this.stats.cacheHits++;
+          out[idx] = buf.byteLength === r.length ? buf : buf.subarray(0, r.length);
+        } else {
+          needStore.push(idx);
+        }
+      }
+    } else {
+      needStore.push(...needCacheCheck);
+    }
+
+    if (needStore.length > 0) {
+      const missRanges = needStore.map((idx) => ranges[idx]!);
+      await this.prefetchMany(missRanges, pinned);
+      for (const idx of needStore) {
+        const r = ranges[idx]!;
+        const buf = this.tryGet(r.key, r.offset, r.length) ?? (await this.read(r.key, r.offset, r.length));
+        out[idx] = buf;
+        if (this.o.cache && buf.byteLength === r.length) {
+          this.putCacheApi(this.exactCacheUrl(r.key, r.offset, r.length), buf);
+        }
+      }
+    }
+
+    return out as Uint8Array[];
+  }
+
   /** Fixed `pageSize`-aligned read (always uses stable, Cache API & CDN PoP cacheable chunk keys). */
   async readAligned(key: string, offset: number, length: number): Promise<Uint8Array> {
     return this.read(key, offset, length);
