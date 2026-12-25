@@ -1540,6 +1540,7 @@ export class PageReaderV2 {
   readonly budget: number;
   readonly maxGet: number;
   readonly coalesceGap: number;
+  readonly hasExternalCache: boolean;
 
   private readonly local: SharedPageCacheV2;
   private readonly loading: Map<string, Promise<Uint8Array>>;
@@ -1569,6 +1570,7 @@ export class PageReaderV2 {
     this.budget = Math.max(this.pageSize * 4, o.budget ?? 32 << 20);
     this.maxGet = Math.max(this.pageSize, Math.min(this.budget, o.maxGet ?? 1 << 20));
     this.coalesceGap = Math.max(0, o.coalesceGap ?? 64 << 10);
+    this.hasExternalCache = Boolean(o.cache);
     this.decodedPrefix = o.namespace ? `${o.namespace}|` : '';
     this.local = new SharedPageCacheV2(this.budget);
     // Share singleflight table across readers only when allowed (off by default on Cloudflare Workers because

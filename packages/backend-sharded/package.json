@@ -1,6 +1,6 @@
 {
   "name": "@edge-search/sharded",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Scatter-gather edge-search backend over N shards (D1 databases, Durable Objects or any SearchIndex).",
   "license": "MIT",
   "type": "module",

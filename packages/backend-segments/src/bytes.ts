@@ -163,7 +163,66 @@ export class ByteReader {
 
   str(): string {
     const n = this.varint();
-    return dec.decode(this.bytes(n));
+    const off = this.pos;
+    this.pos += n;
+    if (n === 0) return '';
+    if (n <= 64) {
+      const b = this.buf;
+      let ascii = true;
+      for (let i = off; i < off + n; i++) {
+        if (b[i]! >= 0x80) {
+          ascii = false;
+          break;
+        }
+      }
+      if (ascii) return decodeAsciiFast(b, off, n);
+    }
+    return dec.decode(this.buf.subarray(off, off + n));
+  }
+}
+
+/** Fast ASCII string decoder for small byte slices (avoids TextDecoder C++ boundary & ConsString churn). */
+export function decodeAsciiFast(b: Uint8Array, off: number, n: number): string {
+  switch (n) {
+    case 0:
+      return '';
+    case 1:
+      return String.fromCharCode(b[off]!);
+    case 2:
+      return String.fromCharCode(b[off]!, b[off + 1]!);
+    case 3:
+      return String.fromCharCode(b[off]!, b[off + 1]!, b[off + 2]!);
+    case 4:
+      return String.fromCharCode(b[off]!, b[off + 1]!, b[off + 2]!, b[off + 3]!);
+    case 5:
+      return String.fromCharCode(b[off]!, b[off + 1]!, b[off + 2]!, b[off + 3]!, b[off + 4]!);
+    case 6:
+      return String.fromCharCode(b[off]!, b[off + 1]!, b[off + 2]!, b[off + 3]!, b[off + 4]!, b[off + 5]!);
+    case 7:
+      return String.fromCharCode(b[off]!, b[off + 1]!, b[off + 2]!, b[off + 3]!, b[off + 4]!, b[off + 5]!, b[off + 6]!);
+    case 8:
+      return String.fromCharCode(
+        b[off]!,
+        b[off + 1]!,
+        b[off + 2]!,
+        b[off + 3]!,
+        b[off + 4]!,
+        b[off + 5]!,
+        b[off + 6]!,
+        b[off + 7]!,
+      );
+    default: {
+      // Chunked apply avoids stack overflow on large strings while creating 1 flat V8 OneByteString per chunk.
+      let out = '';
+      let i = off;
+      const end = off + n;
+      while (i < end) {
+        const chunkEnd = Math.min(end, i + 1024);
+        out += String.fromCharCode.apply(null, b.subarray(i, chunkEnd) as unknown as number[]);
+        i = chunkEnd;
+      }
+      return out;
+    }
   }
 }
 

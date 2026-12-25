@@ -59,7 +59,7 @@ import {
 import { readU32, utf8 } from '../bytes.js';
 import {
   decodeEdocHeader,
-  decodeFacetValueTables,
+  decodeFacetValueTablesLazy,
   decodeLazyDocBlockSync,
   decodeOrderTable,
   decodeStringTable,
@@ -207,7 +207,7 @@ export class ParsedSegmentV2 {
       zonesSlice && this.meta.zoneFields.length > 0 ? new ZoneMapView(this.meta.zoneFields, zonesSlice) : null;
 
     const fvSlice = hot.hotSlice(SEC_FV);
-    this.facetTables = fvSlice ? decodeFacetValueTables(fvSlice) : new Map();
+    this.facetTables = fvSlice ? decodeFacetValueTablesLazy(fvSlice) : new Map();
 
     const docxSlice = hot.hotSlice(SEC_DOCX);
     this.hotDocx = docxSlice && docxSlice.byteLength >= 16 ? docxSlice.slice() : null;
@@ -241,6 +241,11 @@ export class ParsedSegmentV2 {
 
   get n(): number {
     return this.meta.docs;
+  }
+
+  /** Returns the already-decoded typo vocabulary if warm in RAM (0 decode cost on cold exact queries). */
+  getDecodedTypoVocabSync(): TypoVocabV2 | null {
+    return this.shared.typoVocab;
   }
 
   /** Lazily decodes the compact binary typo vocabulary on first fuzzy query (0 ms cost for non-typo queries). */
@@ -841,15 +846,15 @@ export async function executeSearchV2<D extends Doc>(
   const geoCover = near ? coverCells(near) : null;
   if (geoCover) for (const c of geoCover) firstWave.push(geoTermV2(c));
 
-  // Speculative Wave-1 typo prefetch (0 extra cost on exact words; eliminates an entire WAN round-trip wave on typos!):
-  // If every segment already has its Hot Header TypoVocabV2 in RAM and a query word has no exact match in any vocab,
-  // pre-compute its typo candidates synchronously (<0.2 ms) and batch them straight into Wave 1.
+  // Speculative Wave-1 typo prefetch (0 extra cost on cold exact queries & warm exact words!):
+  // Only uses already-decoded TypoVocabV2 instances in RAM so cold exact queries pay ZERO typo-vocab decode CPU;
+  // once warm in RAM, any word missing from all vocabs batches its typo candidates directly into Wave 1.
   const speculativeTypoCands = new Map<string, Array<{ term: string; edits: number; df: number; same: boolean }>>();
   if (fuzzy && parsed.include.length > 0 && segs.length > 0) {
     const syncVocabs: TypoVocabV2[] = [];
     let allHotTypo = true;
     for (const seg of segs) {
-      const tv = seg.getTypoVocabSync();
+      const tv = seg.getDecodedTypoVocabSync();
       if (tv) {
         syncVocabs.push(tv);
       } else if (seg.sections.has(SEC_TYPO) && (seg.sections.get(SEC_TYPO)?.length ?? 0) > 0) {
@@ -922,6 +927,9 @@ export async function executeSearchV2<D extends Doc>(
       seg.entry.deleted > 0);
 
   const wave2Extra: ByteRange[] = [];
+  const wave2ColSpans: ByteRange[] = [];
+  const bundleColsInCacheApi = pages.hasExternalCache;
+  const maxColSpan = Math.min(pages.maxGet, Math.floor(pages.budget / 4));
   const prefixLeafPlans = new Map<
     string,
     Array<{ seg: ParsedSegmentV2; first: number; last: number; base: number; prefUtf8: Uint8Array }>
@@ -962,26 +970,30 @@ export async function executeSearchV2<D extends Doc>(
       }
     }
 
+    const segColRanges: ByteRange[] = [];
+    const pushColRange = (offset: number, length: number): void => {
+      if (length <= 0 || pages.tryGet(seg.esegKey, offset, length)) return;
+      if (bundleColsInCacheApi && length <= maxColSpan) {
+        segColRanges.push({ key: seg.esegKey, offset, length });
+      } else {
+        wave2Extra.push({ key: seg.esegKey, offset, length });
+      }
+    };
+
     // Facet columns (only when requested AND needed: filtered / text / tombstones / collapse)
     if (facetColsNeeded(seg)) {
       const hasPackedNeed = seg.meta.packedFacets.lanes.some((l) => needFacetCols.has(l.field));
       if (hasPackedNeed && !pages.getDecoded(`${seg.esegKey}#col:facets`)) {
         const sec = seg.sections.get(SEC_COL_FACETS);
-        if (sec && sec.length > 0 && !pages.tryGet(seg.esegKey, sec.offset, sec.length)) {
-          wave2Extra.push({ key: seg.esegKey, offset: sec.offset, length: sec.length });
-        }
+        if (sec) pushColRange(sec.offset, sec.length);
       }
       for (const wf of seg.meta.wideFacets) {
         if (!needFacetCols.has(wf.field)) continue;
         if (pages.getDecoded(`${seg.esegKey}#col:wf:${wf.field}`)) continue;
         const csec = seg.sections.get(secColFacet(wf.field));
-        if (csec && csec.length > 0 && !pages.tryGet(seg.esegKey, csec.offset, csec.length)) {
-          wave2Extra.push({ key: seg.esegKey, offset: csec.offset, length: csec.length });
-        }
+        if (csec) pushColRange(csec.offset, csec.length);
         const fmsec = seg.sections.get(secColFacetMulti(wf.field));
-        if (fmsec && fmsec.length > 0 && !pages.tryGet(seg.esegKey, fmsec.offset, fmsec.length)) {
-          wave2Extra.push({ key: seg.esegKey, offset: fmsec.offset, length: fmsec.length });
-        }
+        if (fmsec) pushColRange(fmsec.offset, fmsec.length);
       }
     }
 
@@ -989,38 +1001,66 @@ export async function executeSearchV2<D extends Doc>(
     for (const sf of needSortFields) {
       if (pages.getDecoded(`${seg.esegKey}#col:s:${sf}`)) continue;
       const csec = seg.sections.get(secColSort(sf));
-      if (csec && csec.length > 0 && !pages.tryGet(seg.esegKey, csec.offset, csec.length)) {
-        wave2Extra.push({ key: seg.esegKey, offset: csec.offset, length: csec.length });
-      }
+      if (csec) pushColRange(csec.offset, csec.length);
       const svsec = seg.sections.get(secSortStrings(sf));
-      if (svsec && svsec.length > 0 && !pages.tryGet(seg.esegKey, svsec.offset, svsec.length)) {
-        wave2Extra.push({ key: seg.esegKey, offset: svsec.offset, length: svsec.length });
-      }
+      if (svsec) pushColRange(svsec.offset, svsec.length);
     }
 
     // Precomputed secondary sort permutation `ord.<key>` if available
     if (reqSortKey && !matchesPrimarySort(sort, seg.meta.primarySort)) {
       if (!pages.getDecoded(`${seg.esegKey}#ord:${reqSortKey}`)) {
         const osec = seg.sections.get(secOrder(reqSortKey));
-        if (osec && osec.length > 0 && !pages.tryGet(seg.esegKey, osec.offset, osec.length)) {
-          wave2Extra.push({ key: seg.esegKey, offset: osec.offset, length: osec.length });
-        }
+        if (osec) pushColRange(osec.offset, osec.length);
       }
     }
 
     // Geo column if `near`
     if (near && seg.meta.hasGeo && !pages.getDecoded(`${seg.esegKey}#col:geo`)) {
       const gsec = seg.sections.get(SEC_COL_GEO);
-      if (gsec && gsec.length > 0 && !pages.tryGet(seg.esegKey, gsec.offset, gsec.length)) {
-        wave2Extra.push({ key: seg.esegKey, offset: gsec.offset, length: gsec.length });
+      if (gsec) pushColRange(gsec.offset, gsec.length);
+    }
+
+    // Merge contiguous/nearby column sections per segment into 1 single Cache API entry (cuts ~70 cold IPCs -> ~13!)
+    if (segColRanges.length > 0) {
+      segColRanges.sort((a, b) => a.offset - b.offset);
+      let curStart = segColRanges[0]!.offset;
+      let curEnd = curStart + segColRanges[0]!.length;
+      const maxGap = Math.min(pages.coalesceGap, 64 << 10);
+      for (let ci = 1; ci < segColRanges.length; ci++) {
+        const r = segColRanges[ci]!;
+        const rEnd = r.offset + r.length;
+        const mergedEnd = Math.max(curEnd, rEnd);
+        if (r.offset - curEnd <= maxGap && mergedEnd - curStart <= maxColSpan) {
+          curEnd = mergedEnd;
+        } else {
+          wave2ColSpans.push({ key: seg.esegKey, offset: curStart, length: curEnd - curStart });
+          curStart = r.offset;
+          curEnd = rEnd;
+        }
       }
+      wave2ColSpans.push({ key: seg.esegKey, offset: curStart, length: curEnd - curStart });
     }
   }
 
   const dictEntries = new Map<ParsedSegmentV2, Map<string, DictEntryV2 | null>>();
   const globalDf = new Map<string, number>();
-  // WAVE 2: dict_leaves + prefix_leaves + ALL needed columns/orders/geo/deletes in ONE parallel wave!
-  await lookupTermsBatch(segs, firstWave, pages, opts.cache?.dictLeaves, dictEntries, globalDf, wave2Extra);
+  const colSpanMap = new Map<string, Array<{ offset: number; end: number; buf: Uint8Array }>>();
+  // WAVE 2: dict_leaves + prefix_leaves + ALL needed column bundles/orders/geo/deletes in ONE parallel wave!
+  if (wave2ColSpans.length > 0) {
+    const [, colBufs] = await Promise.all([
+      lookupTermsBatch(segs, firstWave, pages, opts.cache?.dictLeaves, dictEntries, globalDf, wave2Extra),
+      pages.readHotRanges(wave2ColSpans, false),
+    ]);
+    for (let ci = 0; ci < wave2ColSpans.length; ci++) {
+      const sp = wave2ColSpans[ci]!;
+      const buf = colBufs[ci]!;
+      let arr = colSpanMap.get(sp.key);
+      if (!arr) colSpanMap.set(sp.key, (arr = []));
+      arr.push({ offset: sp.offset, end: sp.offset + buf.byteLength, buf });
+    }
+  } else {
+    await lookupTermsBatch(segs, firstWave, pages, opts.cache?.dictLeaves, dictEntries, globalDf, wave2Extra);
+  }
 
   // Prefix & Typo expansion (prefix leaves already prefetched in Wave 2 -> 0 extra waves!)
   // Multi-word typo candidate dict lookups are batched into ONE parallel wave instead of 1 wave per typo word.
@@ -1237,8 +1277,21 @@ export async function executeSearchV2<D extends Doc>(
   // skips on a miss, so after the synchronous phase the engine fetches the recorded ranges and runs it again; only
   // optional reads (contiguous posting cache, `ord.<key>` tables) use `pages.tryGet` directly.
   const misses: ByteRange[] = [];
+  const tryGetAny = (k2: string, off: number, len: number): Uint8Array | null => {
+    const spans = colSpanMap.get(k2);
+    if (spans) {
+      const end = off + len;
+      for (let i = 0; i < spans.length; i++) {
+        const sp = spans[i]!;
+        if (off >= sp.offset && end <= sp.end) {
+          return sp.buf.subarray(off - sp.offset, end - sp.offset);
+        }
+      }
+    }
+    return pages.tryGet(k2, off, len);
+  };
   const tryRead = (k2: string, off: number, len: number): Uint8Array | null => {
-    const buf = pages.tryGet(k2, off, len);
+    const buf = tryGetAny(k2, off, len);
     if (!buf) misses.push({ key: k2, offset: off, length: len });
     return buf;
   };
@@ -1247,7 +1300,7 @@ export async function executeSearchV2<D extends Doc>(
     let packedFacets: Uint8Array | null = null;
     const colsNeeded = facetColsNeeded(seg);
     // Unneeded columns (counts come from the Hot Header) were not prefetched: reading them must not count as a miss.
-    const facetRead = colsNeeded ? tryRead : (k2: string, off: number, len: number) => pages.tryGet(k2, off, len);
+    const facetRead = colsNeeded ? tryRead : tryGetAny;
     if (needFacetCols.size > 0) {
       const pck = `${seg.esegKey}#col:facets`;
       packedFacets = pages.getDecoded<Uint8Array>(pck) ?? null;
@@ -1330,7 +1383,7 @@ export async function executeSearchV2<D extends Doc>(
       if (!orderTable) {
         const osec = seg.sections.get(secOrder(reqSortKey));
         // Optional: without the permutation table the kernel falls back to a bounded heap over the sort column.
-        const obuf = osec ? pages.tryGet(seg.esegKey, osec.offset, osec.length) : null;
+        const obuf = osec ? tryGetAny(seg.esegKey, osec.offset, osec.length) : null;
         if (obuf) {
           orderTable = decodeOrderTable(obuf);
           pages.setDecoded(ock, orderTable, orderTable.byteLength);

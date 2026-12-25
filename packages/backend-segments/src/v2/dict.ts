@@ -17,7 +17,7 @@
  * @module
  */
 import { FIRST_LETTER_MIN_LENGTH, fuzzyTerms, typoBudget } from '@edge-search/core';
-import { ByteReader, ByteWriter, fromUtf8, readU16, readU32, utf8 } from '../bytes.js';
+import { ByteReader, ByteWriter, decodeAsciiFast, fromUtf8, readU16, readU32, utf8 } from '../bytes.js';
 import { DICT_LEAF_TARGET, TermKind } from './format.js';
 
 const RESTART_STRIDE = 16;
@@ -694,15 +694,13 @@ export class TypoVocabV2 {
       let t: string;
       let mask = 0;
       if (nonAsciiAt >= total) {
-        // Pure ASCII fast path (avoids 32k+ TextDecoder.decode() calls -> >20x faster cold decode)
-        let s = '';
+        // Pure ASCII fast path (flat OneByteString without TextDecoder FFI or ConsString churn)
         for (let j = 0; j < total; j++) {
           const c = cur[j]!;
-          s += String.fromCharCode(c);
           if (c >= 97 && c <= 122) mask |= 1 << (c - 97);
           else mask |= 1 << (26 + (c % 5));
         }
-        t = s;
+        t = decodeAsciiFast(cur, 0, total);
       } else {
         t = fromUtf8(cur.subarray(0, total));
         mask = charMask31(t);

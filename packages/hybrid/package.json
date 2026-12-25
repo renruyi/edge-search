@@ -1,6 +1,6 @@
 {
   "name": "@edge-search/hybrid",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Hybrid (keyword + vector) search for edge-search: wraps any keyword index with Cloudflare Vectorize, Workers AI or your own embeddings, and reciprocal rank fusion.",
   "license": "MIT",
   "type": "module",
