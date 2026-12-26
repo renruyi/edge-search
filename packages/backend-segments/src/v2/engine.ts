@@ -306,6 +306,18 @@ export class EngineCacheV2 {
   }
 }
 
+/**
+ * Documents kept outside the index (a database, object storage, an HTTP API), looked up by document id. Lets
+ * `schema.stored` leave out long text fields while phrase checks, highlights and `hit.doc` still see them.
+ */
+export interface DocumentSourceV2 {
+  /**
+   * Returns the documents for `ids` (distinct, in no particular order), keyed by id. Every id must be present: a
+   * missing one fails the call with a `backend_error`.
+   */
+  get(ids: readonly string[]): Promise<ReadonlyMap<string, Doc>>;
+}
+
 export interface SearchEngineOptionsV2 {
   /** Matches counted exactly per segment before BMW skips low-scoring blocks (default 50,000). */
   countLimit?: number;
@@ -319,6 +331,8 @@ export interface SearchEngineOptionsV2 {
   kernel?: KernelV2;
   /** Isolate-wide parsed segment & dict-leaf cache. */
   cache?: EngineCacheV2;
+  /** Supplies document fields that the index doesn't store. */
+  documents?: DocumentSourceV2;
 }
 
 /** Loads (or returns cached) `ParsedSegmentV2` instances for every segment in `manifest` in 1 parallel wave. */
@@ -591,6 +605,35 @@ export async function loadDocsV2(
     if (doc) out.set(`${h.o}:${h.d}`, doc);
   }
   return out;
+}
+
+/**
+ * Returns a `loadDocsV2` that also reads each document from `source`. Stored fields win over the source's, so they agree
+ * with the index. Documents are remembered for the loader's lifetime (one call): phrase checks and the result page
+ * share them.
+ */
+export function createDocLoaderV2(schema: ResolvedSchema, source: DocumentSourceV2 | undefined): typeof loadDocsV2 {
+  if (!source) return loadDocsV2;
+  const seen = new Map<string, Doc>();
+  return async (segs, hits, pages) => {
+    const out = await loadDocsV2(segs, hits, pages);
+    const missing = new Set<string>();
+    for (const stored of out.values()) {
+      const id = docId(schema, stored);
+      if (!seen.has(id)) missing.add(id);
+    }
+    if (missing.size > 0) {
+      const found = await source.get([...missing]);
+      for (const id of missing) {
+        const doc = found.get(id);
+        if (!doc)
+          throw new SearchError('backend_error', `the document source returned nothing for id ${JSON.stringify(id)}`);
+        seen.set(id, doc);
+      }
+    }
+    for (const [key, stored] of out) out.set(key, { ...seen.get(docId(schema, stored)), ...stored });
+    return out;
+  };
 }
 
 /** Reads global stamps for a list of hits (0 I/O when segment is dense!). */
@@ -1731,6 +1774,8 @@ export async function executeSearchV2<D extends Doc>(
   }
   for (const f of facetFields) facets[f] = disjunctiveResults.get(f) ?? mainSummary.facets[f] ?? {};
 
+  const loadDocs = createDocLoaderV2(schema, opts.documents);
+
   // ---- Phrase Verification (only when multi-term include/exclude phrases exist) ------------------------------
   let top = mainPass.top;
   if (top.some((e) => e.vin || e.vnot)) {
@@ -1740,7 +1785,7 @@ export async function executeSearchV2<D extends Doc>(
     const want = boosted ? top.length : offset + limit + 1;
     for (let a = 0; a < top.length && verifiedHits.length < want; a += 64) {
       const batch = top.slice(a, a + 64);
-      const docs = await loadDocsV2(segs, batch, pages);
+      const docs = await loadDocs(segs, batch, pages);
       for (const e of batch) {
         const d = docs.get(`${e.o}:${e.d}`);
         if (!d) continue;
@@ -1869,7 +1914,7 @@ export async function executeSearchV2<D extends Doc>(
   }
 
   // ---- PHASE 3: Parallel `.docs` Fetch + Inflate + Highlight -------------------------------------------------
-  const [docs, stamps] = await Promise.all([loadDocsV2(segs, slice, pages), loadStampsV2(segs, slice, pages)]);
+  const [docs, stamps] = await Promise.all([loadDocs(segs, slice, pages), loadStampsV2(segs, slice, pages)]);
   const matcher = makeMatcher(reached, prefixes);
 
   const hits: SearchHit<D>[] = slice.map((e) => {

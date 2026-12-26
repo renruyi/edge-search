@@ -346,6 +346,26 @@ document; `0` writes none). `get`, `upsert` / `remove` tombstoning and `locateId
 filter rules an ID out, so a batch of new IDs reads only the filters. Segments without a filter (older versions, or
 `idFilterBitsPerId: 0`) use the ID table as before; merges write filters, so older indexes gain them over time.
 
+`documents` (v2) keeps long text out of the index. Leave the text out of `schema.stored` and supply it by id:
+
+```ts
+const ix = new SegmentsV2Index({
+  store,
+  name: 'jobs',
+  schema: { ...schema, stored: ['id'] },
+  documents: {
+    // One call per batch of candidates or hits, with distinct ids. Return a Map keyed by id.
+    get: async (ids) => new Map((await db.jobsByIds(ids)).map((job) => [String(job.id), job])),
+  },
+});
+```
+
+Phrase checks, highlights, `hit.doc` and `get` use the supplied fields; stored fields win where both exist. Without a
+source, a phrase (or a word split into several, such as `spider-man`) can't match a field that isn't stored. An id the
+source doesn't return fails the call with `backend_error`. Re-upsert a document when its text changes, or phrase checks
+and highlights will disagree with the index. `compact()` still needs every indexed field in `stored`, and
+`upsertChanged` compares stored fields only.
+
 CLI: `es-segments build | attach | compact | merge | gc | info` (see [segments-design.md](segments-design.md)).
 
 ### `@edge-search/worker`
