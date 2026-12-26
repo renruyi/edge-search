@@ -114,7 +114,28 @@ const res = await jobs.search({ q: 'software engineer', filters: { state: 'CA' }
 
 > **Security & Data Exposure (Public CDN vs. Private R2):** `openCdnSearchIndex` / `httpChunkStore` fetches `.eseg` and `.docs` chunks directly from a public R2 Custom Domain CDN — meaning **the entire published index is publicly readable** and bulk scraping bypasses Worker rate limits. Never index private, multi-tenant, or PII fields into a public CDN segment. For private, authenticated, or scrape-sensitive data, run **`SegmentsV2Index` Worker-Embedded** against a private R2 binding (`r2StoreV2(env.INDEX)` with no public domain) so all bytes stay server-side behind your auth and WAF.
 
-### 3. Secondary Backends (Small Catalogs or Immediate SQLite Writes)
+### 3. DuckDB / External Store Full-Text Sidecar (Zero Duplicate Text Storage)
+
+Already keeping long document text in **DuckDB**, **Parquet**, **Postgres**, or **S3**? Store only `'id'` in `schema.stored` so `.eseg` stays a tiny inverted/facet/sort sidecar (no duplicate gigabytes of text), and supply full text on demand via `documents` (supported on both `SegmentsV2Index` and `openCdnSearchIndex`):
+
+```ts
+import { SegmentsV2Index } from '@edge-search/segments';
+
+const archive = new SegmentsV2Index({
+  store, // R2, S3, local fsStoreV2, or HTTP CDN
+  name: 'newspapers',
+  schema: { ...schema, stored: ['id'] },
+  documents: {
+    // Batched once per query with distinct hit/candidate IDs (DuckDB, SQLite, Postgres, S3, etc.)
+    get: async (ids) => new Map((await fetchArticlesFromDuckDB(ids)).map((row) => [String(row.id), row])),
+  },
+});
+
+// Phrase matching, highlights, and hit.doc hydrate seamlessly from DuckDB
+const res = await archive.search({ q: '"railroad strike"', facets: ['year'], highlight: true });
+```
+
+### 4. Secondary Backends (Small Catalogs or Immediate SQLite Writes)
 
 - **In-memory + R2 snapshot (`≤ ~50k docs`):** `npm install @edge-search/memory @edge-search/core` → `openMemoryIndex({ version, store: env.BUCKET, load: loadAllDocs, waitUntil: (p) => ctx.waitUntil(p) }, 'catalog', schema)`.
 - **Transactional SQLite / Cloudflare D1 / Durable Objects (`immediate writes, ≤ 1–3M/shard`):** `npm install @edge-search/sqlite @edge-search/core` → `new SqliteIndex({ driver: d1Driver(env.DB), name: 'jobs', schema })`.

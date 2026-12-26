@@ -346,7 +346,9 @@ document; `0` writes none). `get`, `upsert` / `remove` tombstoning and `locateId
 filter rules an ID out, so a batch of new IDs reads only the filters. Segments without a filter (older versions, or
 `idFilterBitsPerId: 0`) use the ID table as before; merges write filters, so older indexes gain them over time.
 
-`documents` (v2) keeps long text out of the index. Leave the text out of `schema.stored` and supply it by id:
+`documents` (v2 — supported on both `SegmentsV2Index` and `openCdnSearchIndex`) keeps long text out of the index so
+`.eseg` acts as a compact full-text/facet sidecar for **DuckDB**, **Parquet**, **Postgres**, or **S3**. Leave the text
+out of `schema.stored` and supply it by id:
 
 ```ts
 const ix = new SegmentsV2Index({
