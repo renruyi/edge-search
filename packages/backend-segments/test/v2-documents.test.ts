@@ -121,7 +121,7 @@ describe('v2 document source', () => {
           });
         }
       }
-      return new Response(raw, { status: 200 });
+      return new Response(raw.slice(), { status: 200 });
     };
 
     const documents = source();
