@@ -1808,9 +1808,9 @@ export async function executeSearchV2<D extends Doc>(
       if (rejected > 0) facetsExact = false;
     } else {
       totalExact = false;
+      facetsExact = false;
       if (rejected > 0) {
         total = Math.round((total * verified) / Math.max(1, verified + rejected));
-        facetsExact = false;
       }
     }
   }

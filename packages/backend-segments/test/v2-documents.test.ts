@@ -148,16 +148,18 @@ describe('v2 document source', () => {
     const ix = await index(schema, undefined, many);
 
     // limit=5 stops phrase verification after batch 1 (64 docs checked, 36 unchecked).
-    // Even if all 64 checked docs match (rejected=0) or some fail (rejected>0), total must NOT be marked exact!
-    const early = await ix.search({ q: '"star wars"', prefix: false, fuzzy: false, limit: 5 });
+    // Even if all 64 checked docs match (rejected=0) or some fail (rejected>0), total & facets must NOT be exact!
+    const early = await ix.search({ q: '"star wars"', prefix: false, fuzzy: false, facets: ['genre'], limit: 5 });
     expect(early.hits).toHaveLength(5);
     expect(early.totalExact).toBe(false);
+    expect(early.facetsExact).toBe(false);
     expect(early.total).toBeGreaterThanOrEqual(5);
 
-    // Requesting limit=100 verifies all 100 candidates, so total=70 IS exact.
-    const full = await ix.search({ q: '"star wars"', prefix: false, fuzzy: false, limit: 100 });
+    // Requesting limit=100 verifies all 100 candidates, so total=70 IS exact (facets remain unverified).
+    const full = await ix.search({ q: '"star wars"', prefix: false, fuzzy: false, facets: ['genre'], limit: 100 });
     expect(full.hits).toHaveLength(70);
     expect(full.total).toBe(70);
     expect(full.totalExact).toBe(true);
+    expect(full.facetsExact).toBe(false);
   });
 });
