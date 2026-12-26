@@ -6,10 +6,18 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Added
+
+- **segments** v2: `documents` option on `SegmentsV2Index` and `openCdnSearchIndex`, a source of document fields that
+  `schema.stored` leaves out (DuckDB, Parquet, object storage, an API). Phrase checks, highlights, `hit.doc` and `get`
+  read them by id, so long text doesn't have to be stored twice.
+
 ### Fixed
 
 - **segments** CLI: `es-segments build` no longer splits NDJSON input on U+2028 / U+2029 inside JSON strings, which failed
   valid documents with `Unterminated string in JSON`.
+- **segments** v2: phrase queries no longer mark `totalExact: true` (or under-count) when phrase verification stops
+  early after filling the requested page without checking every candidate.
 
 ## [0.5.1] - 2026-12-20
 

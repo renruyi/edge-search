@@ -32,11 +32,12 @@ import {
   type GcV2Result,
 } from './builder.js';
 import {
+  createDocLoaderV2,
   EngineCacheV2,
   executeSearchV2,
-  loadDocsV2,
   loadSegmentsV2,
   locateIdsV2,
+  type DocumentSourceV2,
   type SearchEngineOptionsV2,
 } from './engine.js';
 import type { InlineManifestV2 } from './format.js';
@@ -54,6 +55,11 @@ export interface SegmentsV2IndexOptions<D extends Doc = Doc> {
   store: SegmentStoreV2;
   name: string;
   schema: SearchSchema<D>;
+  /**
+   * Supplies document fields that `schema.stored` leaves out, by id: phrase checks, highlights, `hit.doc` and `get` see
+   * them. Stored fields win. Keep it in step with the index: re-upsert a document when its text changes.
+   */
+  documents?: DocumentSourceV2;
   /** Key prefix in the store (default: `name`). */
   prefix?: string;
   /** Primary sort order for segment docIDs `0..N-1` (default: first sortable field DESC, else stamp DESC). */
@@ -190,6 +196,11 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
   }
 
   async get(ids: readonly string[]): Promise<D[]> {
+    return this.load(ids, this.o.documents);
+  }
+
+  /** Live documents by id; stored fields only without a `source`. */
+  private async load(ids: readonly string[], source?: DocumentSourceV2): Promise<D[]> {
     if (ids.length === 0) return [];
     const m = await this.manifest();
     if (m.segments.length === 0) return [];
@@ -200,7 +211,7 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
 
     const hits: Array<{ o: number; d: number }> = [];
     for (const [, [o, d]] of located) hits.push({ o, d });
-    const docsMap = await loadDocsV2(segs, hits, pages);
+    const docsMap = await createDocLoaderV2(this.resolved, source)(segs, hits, pages);
 
     const out: D[] = [];
     for (const rawId of ids) {
@@ -223,6 +234,7 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
       minPrefixLength: this.o.minPrefixLength,
       kernel: this.o.kernel,
       cache: this.engineCache,
+      documents: this.o.documents,
     };
     return executeSearchV2(m, this.prefix, this.resolved, req, pages, engineOpts);
   }
@@ -264,7 +276,7 @@ export class SegmentsV2Index<D extends Doc = Doc> implements SearchIndex<D> {
 
     const existing = new Map<string, string>();
     for (let i = 0; i < ids.length; i += 1000) {
-      const got = await this.get(ids.slice(i, i + 1000));
+      const got = await this.load(ids.slice(i, i + 1000));
       for (const d of got) existing.set(docId(this.resolved, d), canonicalJson(d));
     }
 
