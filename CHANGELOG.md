@@ -6,6 +6,11 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Fixed
+
+- **segments** CLI: `es-segments build` no longer splits NDJSON input on U+2028 / U+2029 inside JSON strings, which failed
+  valid documents with `Unterminated string in JSON`.
+
 ## [0.5.1] - 2026-12-20
 
 ### Fixed
