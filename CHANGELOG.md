@@ -6,6 +6,12 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Added
+
+- **segments** v2: `s3FetchV2`, a `fetch` that signs requests for a private S3-compatible bucket (AWS S3, Hetzner, Ceph,
+  MinIO, R2's S3 API). `openCdnSearchIndex` and `httpChunkStore` accept it as `fetch`, so a server can search an index
+  in a private bucket without a copy on its own disk. No new dependency.
+
 ## [0.5.4] - 2026-12-26
 
 ### Added
