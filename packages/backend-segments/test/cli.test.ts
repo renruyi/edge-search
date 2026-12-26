@@ -176,6 +176,27 @@ describe('es-segments (v1)', () => {
 });
 
 describe('ndjson', () => {
+  it('splits on newlines only, not on U+2028 / U+2029 inside JSON strings', async () => {
+    const f = await fixture();
+    const docs = [
+      { id: '1', text: 'line\u2028separator' },
+      { id: '2', text: 'paragraph\u2029separator' },
+      { id: '3', text: 'plain' },
+    ];
+    const lines = docs.map((d) => JSON.stringify(d));
+    expect(lines[0]).toContain('\u2028'); // JSON.stringify leaves it unescaped, which is valid JSON
+    for (const [name, eol] of [
+      ['lf', '\n'],
+      ['crlf', '\r\n'],
+    ] as const) {
+      const path = join(f.dir, `separators-${name}.ndjson`);
+      await writeFile(path, lines.join(eol) + eol);
+      const seen: unknown[] = [];
+      for await (const d of ndjson(path)) seen.push(d);
+      expect(seen).toEqual(docs);
+    }
+  });
+
   it('reports the file and line of malformed JSON', async () => {
     const f = await fixture(1);
     const bad = join(f.dir, 'bad.ndjson');
