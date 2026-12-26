@@ -19,10 +19,10 @@
 import { createReadStream } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { createGunzip, deflateRawSync } from 'node:zlib';
-import { resolveSchema, type Doc, type SearchSchema, type SortKey } from '@edge-search/core';
+import { readLines, resolveSchema, type Doc, type SearchSchema, type SortKey } from '@edge-search/core';
 import type { SegmentMeta } from '../src/format.js';
 import { mergeSegments } from '../src/merge.js';
 import { SegmentsIndex } from '../src/segments.js';
@@ -124,10 +124,12 @@ export function targetStoreV2(t: string): SegmentStoreV2 {
 }
 
 export async function* ndjson(path: string): AsyncGenerator<Doc> {
-  let input: NodeJS.ReadableStream = path === '-' ? process.stdin : createReadStream(path);
+  let input: Readable = path === '-' ? process.stdin : createReadStream(path);
   if (path.endsWith('.gz')) input = input.pipe(createGunzip());
   let n = 0;
-  for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+  // Not node:readline: it also splits on U+2028 / U+2029, which are valid unescaped inside JSON strings.
+  const bytes = Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>;
+  for await (const line of readLines(bytes, { maxLineLength: Infinity })) {
     n++;
     if (!line.trim()) continue;
     try {
