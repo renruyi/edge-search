@@ -1782,11 +1782,13 @@ export async function executeSearchV2<D extends Doc>(
     const verifiedHits: KernelHit[] = [];
     let verified = 0;
     let rejected = 0;
+    let checked = 0;
     const want = boosted ? top.length : offset + limit + 1;
     for (let a = 0; a < top.length && verifiedHits.length < want; a += 64) {
       const batch = top.slice(a, a + 64);
       const docs = await loadDocs(segs, batch, pages);
       for (const e of batch) {
+        checked++;
         const d = docs.get(`${e.o}:${e.d}`);
         if (!d) continue;
         const ok =
@@ -1799,14 +1801,17 @@ export async function executeSearchV2<D extends Doc>(
         } else rejected++;
       }
     }
+    const checkedAll = !after && totalExact && checked >= top.length && total <= top.length;
     top = verifiedHits;
-    if (rejected > 0) {
-      if (totalExact && mainPass.top.length < k) total = verified;
-      else {
+    if (checkedAll) {
+      total = verified;
+      if (rejected > 0) facetsExact = false;
+    } else {
+      totalExact = false;
+      if (rejected > 0) {
         total = Math.round((total * verified) / Math.max(1, verified + rejected));
-        totalExact = false;
+        facetsExact = false;
       }
-      facetsExact = false;
     }
   }
 

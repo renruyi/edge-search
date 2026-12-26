@@ -19,6 +19,7 @@ export interface CdnClientOptions<D extends Doc = Doc>
     HttpChunkStoreOptions,
     Pick<
       SegmentsV2IndexOptions<D>,
+      | 'documents'
       | 'manifestTtlMs'
       | 'countLimit'
       | 'facetWindow'
@@ -71,6 +72,7 @@ export function openCdnSearchIndex<D extends Doc = Doc>(
     store,
     name,
     schema,
+    documents: options.documents,
     prefix,
     pages: {
       pageSize: 64 << 10,
