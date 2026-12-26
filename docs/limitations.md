@@ -94,7 +94,9 @@ Known limits and trade-offs, by backend. Most are deliberate — each one keeps 
   order on very broad queries) scan at most `sortScanLimit` (20,000) matches per segment, then sort within them
   (`meta.sortExact: false`). Numeric sorts on fields that follow insertion order (dates) are exact and cheap.
 - **Phrases** are verified against the stored text of an over-fetched candidate list (3× the page + 50): a phrase
-  query can miss matches beyond it, and its total is estimated. Exclusion phrases likewise.
+  query can miss matches beyond it, and its total is estimated. Exclusion phrases likewise. A text field left out of
+  `stored` never matches a phrase (nor a word split into several, such as `spider-man`) unless a `documents` source
+  supplies it (v2).
 - **Boosts re-score the top `depth` BM25 candidates** (as on sqlite).
 - **Collapse** groups the top `collapse.depth` candidates (default max(200, 5 × groups to the page end), retried
   never — `collapseExact: false` when more matches exist); values come from the facet column, else stored documents.

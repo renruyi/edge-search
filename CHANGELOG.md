@@ -6,6 +6,12 @@ All packages share one version.
 
 ## [Unreleased]
 
+### Added
+
+- **segments** v2: `documents` option on `SegmentsV2Index`, a source of document fields that `schema.stored` leaves out
+  (a database, object storage, an API). Phrase checks, highlights, `hit.doc` and `get` read them by id, so long text
+  doesn't have to be stored twice.
+
 ## [0.5.1] - 2026-12-20
 
 ### Fixed
