@@ -21,7 +21,7 @@ function expectedSignature(req: Request, body: Uint8Array, secret: string): stri
     )!;
   const url = new URL(req.url);
   const query = [...url.searchParams].map(([k, v]) => [strict(k), strict(v)] as const);
-  query.sort(([a], [b]) => (a < b ? -1 : 1));
+  query.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   const canonical = [
     req.method,
     strict(decodeURIComponent(url.pathname)).replaceAll('%2F', '/'),
@@ -137,6 +137,25 @@ describe('s3FetchV2', () => {
     expect(await sign(`${host}/?max-keys=2&prefix=J`, {})).toBe(
       '34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7',
     );
+  });
+
+  it('sorts canonical query parameters by key then value and strips stale authorization headers', async () => {
+    vi.useFakeTimers({ now: Date.UTC(2013, 4, 24) });
+    let sent: Request | undefined;
+    const fetch = s3FetchV2({
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+      secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      region: 'us-east-1',
+      fetch: async (input, i) => {
+        sent = new Request(input, i);
+        return new Response();
+      },
+    });
+    // Hyphen (ASCII 45) sorts before '=' (ASCII 61), so sorting raw "k=v" strings would put "a-b=1" before "a=2".
+    await fetch(`${host}/?a-b=1&a=2&a=1`, { headers: { authorization: 'Bearer stale' } });
+    const sig = sent!.headers.get('authorization')!.split('Signature=')[1];
+    expect(sent!.headers.get('authorization')).not.toContain('SignedHeaders=authorization');
+    expect(sig).toBe(expectedSignature(sent!, new Uint8Array(0), 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'));
   });
 });
 

@@ -55,23 +55,27 @@ export function s3FetchV2(o: S3CredentialsV2): FetchLike {
     const scope = `${day}/${o.region}/s3/aws4_request`;
 
     const headers = new Headers(req.headers);
+    headers.delete('host');
+    headers.delete('authorization');
     headers.set('x-amz-date', now);
     headers.set('x-amz-content-sha256', await sha256(body ?? new Uint8Array(0)));
     if (o.sessionToken) headers.set('x-amz-security-token', o.sessionToken);
 
-    const signed = [['host', url.host], ...headers].sort((a, b) => (a[0]! < b[0]! ? -1 : 1));
+    const signed = [['host', url.host], ...headers].sort((a, b) => (a[0]! < b[0]! ? -1 : a[0]! > b[0]! ? 1 : 0));
     const names = signed.map(([k]) => k).join(';');
+    const query = [...url.searchParams]
+      .map(([k, v]) => [encode(k), encode(v)] as const)
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('&');
     const canonical = [
       req.method,
       url.pathname
         .split('/')
         .map((p) => encode(decodeURIComponent(p)))
         .join('/'),
-      [...url.searchParams]
-        .map(([k, v]) => `${encode(k)}=${encode(v)}`)
-        .sort()
-        .join('&'),
-      ...signed.map(([k, v]) => `${k}:${v!.trim().replace(/ +/g, ' ')}`),
+      query,
+      ...signed.map(([k, v]) => `${k}:${v!.trim().replace(/[ \t]+/g, ' ')}`),
       '',
       names,
       headers.get('x-amz-content-sha256'),
