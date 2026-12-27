@@ -217,8 +217,9 @@ claude mcp add --transport http edgesearch https://edgesearch.dev/mcp \
 - **Endpoint:** `https://edgesearch.dev/mcp` · **Server Card:** `https://edgesearch.dev/.well-known/mcp/server-card.json` · **Setup Guide:** [edgesearch.dev/mcp-server](https://edgesearch.dev/mcp-server)
 - Includes 3 zero-auth tools (`search_demo_index`, `estimate_search_cost`, `search_edgesearch_docs`), 7 authenticated index tools (`list_indices`, `get_mapping`, `search_index`, `index_documents`, `get_document`, `delete_document`, `sql_query`), and 3 Markdown resources (`edgesearch://llms.txt`, `edgesearch://docs/quickstart`, `edgesearch://docs/compatibility`).
 
-## Used in Production
+## Built with edge-search
 
+- **[Survos TMDB Browser Search](https://tmdb-php.survos.com/browser?q=matrix)** (by [@tacman](https://github.com/tacman)) — searches **1.28M TMDB movies directly in the browser** with no search server, reading a single 0.45 GB `.eseg` segment from public R2 via HTTP byte-range requests (~0.4s per query).
 - **[VisaJobs.io](https://visajobs.io)** — 1.1M+ live H-1B visa-sponsored US jobs; its real corpus and query stream drove Format v2 `.eseg` and the open [benchmark suite](bench/visajobs/README.md).
 - **[EdgeSearch Cloud](https://edgesearch.dev)** — managed serverless Elasticsearch 8.15 + Algolia v1 REST + AI vector search.
 - **[Vidsue](https://vidsue.com)** — BM25 + Porter stemming + typo-tolerant video transcript and clip search.
