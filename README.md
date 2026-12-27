@@ -224,6 +224,8 @@ claude mcp add --transport http edgesearch https://edgesearch.dev/mcp \
 - **[EdgeSearch Cloud](https://edgesearch.dev)** — managed serverless Elasticsearch 8.15 + Algolia v1 REST + AI vector search.
 - **[Vidsue](https://vidsue.com)** — BM25 + Porter stemming + typo-tolerant video transcript and clip search.
 
+Built something with `edge-search`? [Open an issue](https://github.com/renruyi/edge-search/issues/new) (or PR) and we'll add it here.
+
 ## Documentation
 
 - **Core Repo Docs:** [Architecture](docs/architecture.md) · [API Reference](docs/api.md) · [Benchmarks](docs/benchmarks.md) · [R2 Segments Design (100M+)](docs/segments-design.md) · [Scaling Guide](docs/scaling.md) · [Cost Guide](docs/costs.md) · [Hybrid Search](docs/hybrid.md) · [Ranking & Geo](docs/ranking.md) · [Relevance](docs/relevance.md) · [Search Worker](docs/worker.md) · [Sharding](docs/sharding.md) · [Durable Objects FTS5](docs/durable-objects.md) · [Limitations](docs/limitations.md) · [Roadmap](docs/roadmap.md)
