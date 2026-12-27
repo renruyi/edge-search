@@ -435,6 +435,7 @@ export * from './roaring.js';
 export * from './dict.js';
 export * from './columns.js';
 export * from './store.js';
+export * from './s3.js';
 export * from './builder.js';
 export * from './kernel.js';
 export * from './engine.js';

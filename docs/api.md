@@ -368,6 +368,35 @@ source doesn't return fails the call with `backend_error`. Re-upsert a document 
 and highlights will disagree with the index. `compact()` still needs every indexed field in `stored`, and
 `upsertChanged` compares stored fields only.
 
+#### Private S3-compatible buckets (v2)
+
+`s3FetchV2` is a `fetch` that signs requests with AWS Signature Version 4. Pass it to `openCdnSearchIndex` (or
+`httpChunkStore`) and a server can search an index in a private bucket on AWS S3, Hetzner, Ceph, MinIO or another
+S3-compatible service, without a copy on its own disk:
+
+```ts
+import { openCdnSearchIndex, s3FetchV2 } from '@edge-search/segments';
+
+const jobs = openCdnSearchIndex('https://my-bucket.fsn1.your-objectstorage.com', schema, {
+  name: 'jobs',
+  fetch: s3FetchV2({
+    region: 'fsn1', // `auto` on R2
+    accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!, // plus `sessionToken` for temporary credentials
+  }),
+});
+await jobs.search({ q: 'nurse' });
+```
+
+Build the index locally with `es-segments build --format v2 --target ./index` and upload the contents of `./index` with
+any S3 tool, `<name>/CURRENT` last.
+
+The URL is the bucket's, in either addressing style (`https://bucket.host` or `https://host/bucket`), plus any folder
+the index is in. Keep the credentials on a server: whoever can sign can read the whole bucket. Each search reads over
+the network until its pages are cached, so run the service near the bucket and give `sharedCacheBytes` room. On AWS,
+give the key `s3:ListBucket` as well as `s3:GetObject`; without it a missing index answers 403 and throws instead of
+reading as empty.
+
 CLI: `es-segments build | attach | compact | merge | gc | info` (see [segments-design.md](segments-design.md)).
 
 ### `@edge-search/worker`
