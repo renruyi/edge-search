@@ -4,27 +4,29 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](packages/core)
 [![Zero Required Deps](https://img.shields.io/badge/deps-0%20required-10b981.svg)](packages/core/package.json)
 
-**[Live Playground (No Signup)](https://edgesearch.dev)** · **[Cost Calculators](https://edgesearch.dev/tools)** · **[Compatibility (75/75 ES 8.15)](https://edgesearch.dev/docs/compatibility)** · **[Benchmarks](https://edgesearch.dev/open-source/benchmarks)** · **[MCP Server](https://edgesearch.dev/mcp-server)** · **[Docs](https://edgesearch.dev/docs)**
+**[Live 1.17M Demo](https://edgesearch.dev)** · **[1.28M Browser Demo](https://tmdb-php.survos.com/browser?q=matrix)** · **[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-198646-real-visajobs-docs)** · **[Docs](docs/api.md)** · **[EdgeSearch Cloud](https://edgesearch.dev/pricing)**
 
 A serverless full-text search engine in TypeScript (MIT) for **Cloudflare Workers**, **Node.js**, and **Browsers** that scales from 1,000 to 100M+ documents without 24/7 RAM search servers.
 
-Instead of pinning an entire index in memory, `@edge-search/segments` (**Format v2 `.eseg`**) writes compact immutable binary segments (`206 B/doc`) to **Cloudflare R2** ($0 egress) and executes queries via exact **HTTP byte-range reads** inside stateless 128 MiB V8 isolates (`86.8 MiB` peak memory on 198,646 real job postings).
+Instead of pinning an entire index in memory, `@edge-search/segments` (**Format v2 `.eseg`**) writes compact immutable binary segments (`206 B/doc`) to **Cloudflare R2**, **private S3-compatible buckets** (AWS S3, Hetzner, Ceph, MinIO), or any **HTTP-Range CDN**, and executes queries via exact **HTTP byte-range reads** inside stateless 128 MiB V8 isolates, Node.js, or browsers (`86.8 MiB` peak memory on 198,646 real job postings).
 
 ```text
 Legacy RAM Search:   24/7 32–160 GB RAM Nodes + JVM GC + Egress      → ~$890–$1,410/mo
 
-edge-search (v2):    Query → Stateless 128 MiB V8 Isolate / Browser
+edge-search (v2):    Query → Stateless 128 MiB V8 Isolate / Node / Browser
                                ├─ Warm (in-isolate LRU / Cache API)  → 2.36–5.49 ms p50
-                               └─ Cold (HTTP Byte-Range GET, few KB) → Immutable .eseg on R2 ($0 egress)
+                               └─ Cold (HTTP Byte-Range GET, few KB) → Immutable .eseg on R2 / S3 / CDN
                                                                        [Header | TypoVocabV2 | ids_filter Bloom | Postings | Columnar Facets/Sort/Geo]
 ```
 
-## MIT Open Source vs. EdgeSearch Cloud
+## Built with edge-search
 
-| Layer                                                    | What's Included                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **`@edge-search/*` (MIT — this repo)**                   | Core search engine (`SearchIndex` contract), immutable **Format v2 `.eseg`** engine & offline CLI, `TypoVocabV2` fuzzy search, `ids_filter` Bloom filters, private R2 Worker backend, Zero-Worker Browser CDN client, SQLite/D1/DO FTS5, in-memory snapshots, hybrid keyword+vector RRF, columnar rollups, `BlobPack`, deployable `@edge-search/worker`, and the [198,646-doc VisaJobs benchmark harness](bench/visajobs/README.md). |
-| **[EdgeSearch Cloud](https://edgesearch.dev) (Managed)** | Commercial service built on `@edge-search/*` adding drop-in **Elasticsearch 8.15.0** (75/75 live differential tests) & **Algolia v1 REST** (InstantSearch UI) protocol layers, per-account **AES-256-GCM** encryption, Elasticsearch RBAC (DLS/FLS), parallel Rust `/_bulk` ingestion, hosted Remote MCP (`https://edgesearch.dev/mcp`), and flat `$0` Free / `$29/mo` Pro (30M queries, 50 GiB) hosting.                            |
+- **[Survos TMDB Browser Search](https://tmdb-php.survos.com/browser?q=matrix)** (by [@tacman](https://github.com/tacman)) — searches **1.28M TMDB movies directly in the browser** with no search server, reading a single 0.45 GB `.eseg` segment from public R2 via HTTP byte-range requests (~0.4s per query).
+- **[VisaJobs.io](https://visajobs.io)** — 1.1M+ live H-1B visa-sponsored US jobs; its real corpus and query stream drove Format v2 `.eseg` and the open [benchmark suite](bench/visajobs/README.md).
+- **[EdgeSearch Cloud](https://edgesearch.dev)** — managed serverless Elasticsearch 8.15 + Algolia v1 REST + AI vector search.
+- **[Vidsue](https://vidsue.com)** — BM25 + Porter stemming + typo-tolerant video transcript and clip search.
+
+Built something with `edge-search`? [Open an issue](https://github.com/renruyi/edge-search/issues/new) (or PR) and we'll add it here.
 
 ## Why edge-search?
 
@@ -103,16 +105,27 @@ export default {
 }
 ```
 
-### 2. Zero-Worker Browser / Edge CDN Search (Public catalogs only — 0 Worker invocations)
+### 2. Zero-Worker Browser CDN or Private S3-Compatible Buckets
 
 ```ts
-import { openCdnSearchIndex } from '@edge-search/segments';
+import { openCdnSearchIndex, s3FetchV2 } from '@edge-search/segments';
 
+// Public catalog directly from Browser / CDN (0 Worker invocations):
 const jobs = openCdnSearchIndex('https://cdn.example.com/search', schema, { name: 'jobs' });
 const res = await jobs.search({ q: 'software engineer', filters: { state: 'CA' }, facets: ['state'] });
+
+// Private AWS S3 / Hetzner / Ceph / MinIO / R2 S3 API from a server (zero deps, Web Crypto SigV4):
+const privateArchive = openCdnSearchIndex('https://my-bucket.fsn1.your-objectstorage.com', schema, {
+  name: 'jobs',
+  fetch: s3FetchV2({
+    region: 'fsn1',
+    accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
+  }),
+});
 ```
 
-> **Security & Data Exposure (Public CDN vs. Private R2):** `openCdnSearchIndex` / `httpChunkStore` fetches `.eseg` and `.docs` chunks directly from a public R2 Custom Domain CDN — meaning **the entire published index is publicly readable** and bulk scraping bypasses Worker rate limits. Never index private, multi-tenant, or PII fields into a public CDN segment. For private, authenticated, or scrape-sensitive data, run **`SegmentsV2Index` Worker-Embedded** against a private R2 binding (`r2StoreV2(env.INDEX)` with no public domain) so all bytes stay server-side behind your auth and WAF.
+> **Security & Data Exposure (Public CDN vs. Private R2 / S3):** `openCdnSearchIndex` without authentication fetches `.eseg` and `.docs` chunks from a public CDN — meaning **the entire published index is publicly readable** and bulk scraping bypasses Worker rate limits. Never index private, multi-tenant, or PII fields into a public CDN segment. For private, authenticated, or scrape-sensitive data, run **`SegmentsV2Index` Worker-Embedded** against a private R2 binding (`r2StoreV2(env.INDEX)`), or sign server-side reads with `s3FetchV2` against a private S3-compatible bucket (keep credentials server-side).
 
 ### 3. DuckDB / External Store Full-Text Sidecar (Zero Duplicate Text Storage)
 
@@ -140,6 +153,15 @@ const res = await archive.search({ q: '"railroad strike"', facets: ['year'], hig
 - **In-memory + R2 snapshot (`≤ ~50k docs`):** `npm install @edge-search/memory @edge-search/core` → `openMemoryIndex({ version, store: env.BUCKET, load: loadAllDocs, waitUntil: (p) => ctx.waitUntil(p) }, 'catalog', schema)`.
 - **Transactional SQLite / Cloudflare D1 / Durable Objects (`immediate writes, ≤ 1–3M/shard`):** `npm install @edge-search/sqlite @edge-search/core` → `new SqliteIndex({ driver: d1Driver(env.DB), name: 'jobs', schema })`.
 - **Full search Worker service:** Deploy [`@edge-search/worker`](docs/worker.md) (supporting `segments-v2`, `memory`, `d1`, and `durable-object`) and call it over a service binding. More examples in [examples/](examples).
+
+## MIT Open Source vs. EdgeSearch Cloud
+
+| Layer                                                    | What's Included                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`@edge-search/*` (MIT — this repo)**                   | Core search engine (`SearchIndex` contract), immutable **Format v2 `.eseg`** engine & offline CLI, `TypoVocabV2` fuzzy search, `ids_filter` Bloom filters, private R2 Worker backend, Zero-Worker Browser CDN client, zero-dep Web Crypto SigV4 (`s3FetchV2`), external `documents` hydration (DuckDB/SQL/S3), SQLite/D1/DO FTS5, in-memory snapshots, hybrid keyword+vector RRF, columnar rollups, `BlobPack`, deployable `@edge-search/worker`, and the [VisaJobs benchmark harness](bench/visajobs/README.md).                                                                                                |
+| **[EdgeSearch Cloud](https://edgesearch.dev) (Managed)** | Commercial service built on `@edge-search/*` adding drop-in **Elasticsearch 8.15.0** (75/75 live differential tests) & **Algolia v1 REST** (InstantSearch UI) protocol layers, per-account **AES-256-GCM** encryption, Elasticsearch RBAC (DLS/FLS), parallel Rust `/_bulk` ingestion, hosted Remote MCP (`https://edgesearch.dev/mcp`), and a built-in **50-Query Cutover Proof Card** for Elastic/OpenSearch/Algolia migrations. Flat `$0` Free (no card) · `$29/mo` Starter (10M queries, 25 GiB) · `$99/mo` Growth (40M queries, 150 GiB) → **[Try free with GitHub login](https://edgesearch.dev/signup)**. |
+
+Connect AI coding agents (Claude Code, Cursor, Codex, Windsurf) via EdgeSearch Cloud's hosted Streamable HTTP MCP server (`claude mcp add --transport http edgesearch https://edgesearch.dev/mcp` — see [edgesearch.dev/mcp-server](https://edgesearch.dev/mcp-server)).
 
 ## Packages & Which Backend?
 
@@ -192,39 +214,14 @@ _NDCG@10 vs. ES 8.15: **0.993** · Exact Total & Facet Error: **0.0%** · Edge I
 | List cost @ 100M q/mo (1.14M-doc scale, no free tier) | ~$10.40 / 1M         | **$0.389 / 1M** (`27×` cheaper)       | **$0.0007–$0.0041 / 1M** (CDN-cached R2) |
 | Workers Paid ($5/mo plan allowances)                  | overages at scale    | **$0 overage** (≤ 5M q/mo)            | **$0 overage** (10M–100M q/mo)           |
 
-> ¹ **Cold latency note:** `231.6 ms` is a **strict cold start** on a brand-new empty Worker isolate (fetching manifest + dictionary + postings across multiple R2 range reads). Once an isolate is warm and only a rarely touched segment misses cache, a cold R2 byte-range read takes **~30–120 ms**. For legacy `segments` v1 and synthetic D1 SQLite scaling tables, see [docs/benchmarks.md](docs/benchmarks.md).
+> ¹ **Cold latency note:** `231.6 ms` is a **strict cold start** on a brand-new empty Worker isolate (fetching manifest + dictionary + postings across multiple R2 range reads). On the live 1.17M-doc production R2 index (`v0.5.3`), uncached exact/fuzzy queries execute in **10–26 ms** once an isolate is warm, and strict cold starts complete in **~260 ms**. For legacy `segments` v1 and synthetic D1 SQLite scaling tables, see [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Tradeoffs & When Not to Use
 
 - **Batch writes, not raw single-doc streaming:** Format v2 `.eseg` segments are immutable and optimized for batched upserts/compaction. If you need thousands of unbatched single-doc `refresh=true` writes/sec with sub-second visibility, batch them via Queues/Kafka/Vector or use `sqlite` (up to ~1–3M/shard) or a traditional multi-node Elasticsearch cluster.
-- **Cold-start latency on rarely queried indexes:** Warm edge reads return in ~1–5 ms, while strict empty-isolate cold starts take ~230 ms (`30–120 ms` for a single cold R2 range read).
-- **Zero-Worker CDN is for public data only:** Use Worker-embedded private R2 (`r2StoreV2(env.INDEX)`) for private, multi-tenant, or scrape-sensitive indexes.
+- **Cold-start latency on rarely queried indexes:** Warm cached edge reads return in ~1–5 ms, uncached warm-isolate R2 reads in **10–26 ms**, and strict empty-isolate cold starts in **~230–260 ms**.
+- **Zero-Worker CDN is for public data only:** Use Worker-embedded private R2 (`r2StoreV2(env.INDEX)`) or server-side `s3FetchV2` for private, multi-tenant, or scrape-sensitive indexes.
 - **Managed Cloud scope:** EdgeSearch Cloud intentionally omits Kibana 8 (coupled to proprietary X-Pack internals) — use Grafana, Elasticvue, or the EdgeSearch Console. Full list in [docs/limitations.md](docs/limitations.md) and [edgesearch.dev/docs/compatibility](https://edgesearch.dev/docs/compatibility).
-
-## EdgeSearch Cloud MCP Server (AI Agents)
-
-Hosted on EdgeSearch Cloud (live on the Official MCP Registry & Glama) — connect Claude Code, Cursor, Codex, or Windsurf via Streamable HTTP (`2025-03-26`) to test the live demo index, estimate search bills, or query your own EdgeSearch Cloud account:
-
-```bash
-# Zero-auth quick test (demo index + 6-vendor search cost calculator + docs search)
-claude mcp add --transport http edgesearch https://edgesearch.dev/mcp
-
-# Connected to your own EdgeSearch Cloud account (BM25, typos, facets, AI vectors & SQL)
-claude mcp add --transport http edgesearch https://edgesearch.dev/mcp \
-  --header "Authorization: ApiKey $EDGESEARCH_API_KEY"
-```
-
-- **Endpoint:** `https://edgesearch.dev/mcp` · **Server Card:** `https://edgesearch.dev/.well-known/mcp/server-card.json` · **Setup Guide:** [edgesearch.dev/mcp-server](https://edgesearch.dev/mcp-server)
-- Includes 3 zero-auth tools (`search_demo_index`, `estimate_search_cost`, `search_edgesearch_docs`), 7 authenticated index tools (`list_indices`, `get_mapping`, `search_index`, `index_documents`, `get_document`, `delete_document`, `sql_query`), and 3 Markdown resources (`edgesearch://llms.txt`, `edgesearch://docs/quickstart`, `edgesearch://docs/compatibility`).
-
-## Built with edge-search
-
-- **[Survos TMDB Browser Search](https://tmdb-php.survos.com/browser?q=matrix)** (by [@tacman](https://github.com/tacman)) — searches **1.28M TMDB movies directly in the browser** with no search server, reading a single 0.45 GB `.eseg` segment from public R2 via HTTP byte-range requests (~0.4s per query).
-- **[VisaJobs.io](https://visajobs.io)** — 1.1M+ live H-1B visa-sponsored US jobs; its real corpus and query stream drove Format v2 `.eseg` and the open [benchmark suite](bench/visajobs/README.md).
-- **[EdgeSearch Cloud](https://edgesearch.dev)** — managed serverless Elasticsearch 8.15 + Algolia v1 REST + AI vector search.
-- **[Vidsue](https://vidsue.com)** — BM25 + Porter stemming + typo-tolerant video transcript and clip search.
-
-Built something with `edge-search`? [Open an issue](https://github.com/renruyi/edge-search/issues/new) (or PR) and we'll add it here.
 
 ## Documentation
 
